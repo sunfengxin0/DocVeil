@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+.env.local
+*.local
+*.onnx
+*.onnx_data
+.DS_Store
