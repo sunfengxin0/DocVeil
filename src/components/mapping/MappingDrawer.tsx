@@ -59,7 +59,11 @@ export function MappingDrawer() {
               {entries.length}
             </span>
           </SheetTitle>
-          <SheetDescription className="sr-only">{t.mappingNotice}</SheetDescription>
+          <SheetDescription className="sr-only">
+            {locale === 'zh'
+              ? '管理本地保存的敏感词与代号映射记录'
+              : 'Manage locally stored redaction placeholder mappings'}
+          </SheetDescription>
         </SheetHeader>
 
         <div className="border-b border-warning-border bg-warning-subtle px-4 py-2 text-[13px] leading-relaxed text-warning">

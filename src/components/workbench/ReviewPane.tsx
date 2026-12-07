@@ -241,7 +241,7 @@ export function ReviewPane() {
         <span
           key={`span-${sp.normalizedKey}-${occIdx}`}
           className={cn(
-            'group relative mx-0.5 inline-flex items-baseline rounded align-baseline transition-colors duration-150',
+            'group relative mx-0.5 inline-flex items-center rounded align-baseline leading-[1.35] transition-colors duration-150',
             isDimmed && 'opacity-35',
             sp.enabled
               ? 'bg-accent text-accent-foreground ring-1 ring-primary/20 hover:bg-accent/80'
@@ -263,7 +263,7 @@ export function ReviewPane() {
                   ? `点击恢复脱敏：${sp.placeholder}`
                   : `Click to redact as ${sp.placeholder}`
             }
-            className="inline-flex items-baseline gap-1.5 px-1.5 py-0.5 text-left cursor-pointer"
+            className="inline-flex items-baseline gap-1 py-0.5 pl-1.5 pr-1 text-left leading-[1.35] cursor-pointer"
           >
             {sp.enabled ? (
               <>
@@ -284,7 +284,7 @@ export function ReviewPane() {
               openEditor(sp, wrapper);
             }}
             title={locale === 'zh' ? '编辑代号 / 批量操作' : 'Edit placeholder / batch actions'}
-            className="self-stretch rounded-r px-1 text-primary/60 opacity-75 transition-colors duration-150 hover:bg-primary/15 hover:text-primary hover:opacity-100 cursor-pointer"
+            className="flex items-center self-stretch rounded-r px-1 text-primary/60 opacity-75 transition-colors duration-150 hover:bg-primary/15 hover:text-primary hover:opacity-100 cursor-pointer"
           >
             <Pencil className="h-3 w-3" />
           </button>
@@ -296,7 +296,7 @@ export function ReviewPane() {
     if (cursor < sourceText.length) {
       nodes.push(<span key="txt-end">{sourceText.slice(cursor)}</span>);
     }
-    return <div className="whitespace-pre-wrap text-sm leading-7 text-foreground">{nodes}</div>;
+    return <div className="whitespace-pre-wrap text-sm leading-8 text-foreground">{nodes}</div>;
   };
 
   const renderEntityList = () => {
@@ -625,7 +625,7 @@ export function ReviewPane() {
       )}
 
       {/* Footer actions */}
-      <div className="flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-3 py-2.5 sm:px-4">
         <span className="text-[13px] text-muted-foreground">{t.footerNotice}</span>
         <div className="flex shrink-0 items-center gap-2">
           <Button

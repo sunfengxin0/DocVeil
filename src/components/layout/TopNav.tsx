@@ -13,10 +13,10 @@ export function TopNav() {
   const mappingCount = useMappingStore((s) => s.entries.length);
   const t = UI_TEXT[locale];
 
-  const navItems: Array<{ id: ActiveView; label: string }> = [
-    { id: 'workbench', label: t.navWorkbench },
-    { id: 'restore', label: t.navRestore },
-    { id: 'rules', label: t.navRules },
+  const navItems: Array<{ id: ActiveView; label: string; mobileLabel: string }> = [
+    { id: 'workbench', label: t.navWorkbench, mobileLabel: locale === 'zh' ? '工作台' : t.navWorkbench },
+    { id: 'restore', label: t.navRestore, mobileLabel: locale === 'zh' ? '还原' : t.navRestore },
+    { id: 'rules', label: t.navRules, mobileLabel: locale === 'zh' ? '规则' : t.navRules },
   ];
 
   return (
@@ -25,12 +25,15 @@ export function TopNav() {
         <button
           type="button"
           onClick={() => setActiveView('workbench')}
+          aria-label="DocVeil"
           className="flex shrink-0 items-center gap-2 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer"
         >
           <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
             <ShieldCheck className="h-4 w-4" />
           </span>
-          <span className="text-base font-semibold tracking-tight text-foreground">DocVeil</span>
+          <span className="hidden text-base font-semibold tracking-tight text-foreground sm:inline">
+            DocVeil
+          </span>
           {locale === 'zh' && (
             <span className="hidden text-[13px] font-medium text-muted-foreground sm:inline">
               隐墨
@@ -38,7 +41,10 @@ export function TopNav() {
           )}
         </button>
 
-        <nav className="flex items-center gap-0.5 sm:gap-1" aria-label="Primary navigation">
+        <nav
+          className="flex min-w-0 items-center gap-0.5 overflow-x-auto sm:gap-1"
+          aria-label="Primary navigation"
+        >
           {navItems.map((item) => {
             const active = activeView === item.id;
             return (
@@ -48,13 +54,14 @@ export function TopNav() {
                 onClick={() => setActiveView(item.id)}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'whitespace-nowrap rounded-md px-2 py-1.5 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:px-3 sm:text-sm cursor-pointer',
+                  'shrink-0 whitespace-nowrap rounded-md px-2 py-1.5 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:px-3 sm:text-sm cursor-pointer',
                   active
                     ? 'bg-accent font-medium text-accent-foreground'
                     : 'font-medium text-muted-foreground hover:bg-muted hover:text-foreground',
                 )}
               >
-                {item.label}
+                <span className="sm:hidden">{item.mobileLabel}</span>
+                <span className="hidden sm:inline">{item.label}</span>
               </button>
             );
           })}

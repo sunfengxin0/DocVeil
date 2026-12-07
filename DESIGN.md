@@ -1,14 +1,14 @@
 ---
 version: alpha
-name: DocVeil Archival Ink
-description: Local-first bilingual document redaction workbench built on cool architectural stone surfaces, deep spruce ink accents, and shadcn/ui primitives.
+name: DocVeil Refined Indigo
+description: Local-first bilingual document redaction workbench built on cool slate neutrals, refined indigo accents, and shadcn/ui primitives.
 ---
 
 # DocVeil Design System
 
 ## Overview
 
-DocVeil (隐墨) is a 100% browser-local bilingual AI document redaction and restoration workbench. Its aesthetic direction, **Archival Ink & Seal**, pairs the calm authority of legal and editorial paper with the crisp precision of a modern engineering tool.
+DocVeil (隐墨) is a 100% browser-local bilingual AI document redaction and restoration workbench. Its aesthetic direction, **Refined Indigo & Slate**, pairs crisp cool neutral sheets with high-clarity indigo interactive highlights for rapid scanning and verification.
 
 - **Audience & tone**: Legal teams, researchers, engineers, and everyday knowledge workers handling sensitive Chinese and English documents prior to external AI review. The interface feels calm, trustworthy, transparent, and immediate.
 - **Format commitment**: As a focused utility workbench, DocVeil opens directly into the live two-pane workspace (`WorkbenchPage` / `RestorePage`) with zero marketing hero banners or decorative telemetry.
@@ -16,37 +16,37 @@ DocVeil (隐墨) is a 100% browser-local bilingual AI document redaction and res
 
 ## Colors
 
-The palette is anchored in cool architectural stone neutrals, crisp white document sheets, deep carbon ink typography, and a single authoritative **Deep Spruce** (`#1B4D47`) primary accent reserved for redaction actions and active controls. Semantic colors (success green, warning amber, destructive crimson) appear exclusively for genuine verification status, model loading alerts, unmatched tokens, and destructive confirmations.
+The palette is anchored in cool slate neutrals, crisp white document sheets, deep slate-ink typography, and a single vibrant **Refined Indigo** (`#4F46E5`) primary accent reserved for redaction actions and active controls. Semantic colors (success green, warning amber, destructive crimson) appear exclusively for genuine verification status, model loading alerts, unmatched tokens, and destructive confirmations.
 
-- **Primary (`#1B4D47`)**: Deep Spruce ink used for primary actions, active redaction badges, checkboxes, switches, and focus rings.
-- **Secondary (`#EEF1F0`)**: Cool stone recess for segmented tab rails, subtle counters, and secondary action surfaces.
-- **Neutral / Surface (`#F7F8F7` & `#FFFFFF`)**: `#F7F8F7` forms the outer workbench canvas; `#FFFFFF` forms crisp editing and review sheets separated by `1px` hairline borders (`#DFE4E2`).
-- **On-Surface (`#141918` & `#52605C`)**: Deep carbon ink for primary text (`15.8:1` on white) and graphite slate for muted labels (`6.3:1` on white, meeting WCAG AA `4.5:1`).
+- **Primary (`#4F46E5`)**: Refined Indigo used for primary actions, active redaction badges, checkboxes, switches, and focus rings.
+- **Secondary (`#F1F5F9`)**: Cool slate recess for segmented tab rails, subtle counters, and secondary action surfaces.
+- **Neutral / Surface (`#F8FAFC` & `#FFFFFF`)**: `#F8FAFC` forms the outer workbench canvas; `#FFFFFF` forms crisp editing and review sheets separated by `1px` hairline borders (`#E2E8F0`).
+- **On-Surface (`#0F172A` & `#475569`)**: Deep slate ink for primary text (`17.4:1` on white) and slate gray for muted labels (`7.6:1` on white, exceeding WCAG AA `4.5:1`).
 
 ```yaml
 colors:
-  primary: "#1B4D47"
+  primary: "#4F46E5"
   on-primary: "#FFFFFF"
-  primary-hover: "#143B36"
-  secondary: "#EEF1F0"
-  on-secondary: "#141918"
-  neutral: "#F7F8F7"
-  surface: "#F7F8F7"
-  on-surface: "#141918"
-  on-surface-muted: "#52605C"
+  primary-hover: "#4338CA"
+  secondary: "#F1F5F9"
+  on-secondary: "#0F172A"
+  neutral: "#F8FAFC"
+  surface: "#F8FAFC"
+  on-surface: "#0F172A"
+  on-surface-muted: "#475569"
   surface-container: "#FFFFFF"
-  surface-container-low: "#EEF1F0"
-  border: "#DFE4E2"
-  input-border: "#D2D9D6"
-  accent: "#E6F0EE"
-  on-accent: "#143B36"
-  success: "#166534"
-  success-subtle: "#ECFDF3"
+  surface-container-low: "#F1F5F9"
+  border: "#E2E8F0"
+  input-border: "#CBD5E1"
+  accent: "#EEF2FF"
+  on-accent: "#3730A3"
+  success: "#15803D"
+  success-subtle: "#F0FDF4"
   success-border: "#BBF7D0"
-  warning: "#92400E"
+  warning: "#A16207"
   warning-subtle: "#FEFCE8"
   warning-border: "#FDE68A"
-  error: "#B91C1C"
+  error: "#DC2626"
   on-error: "#FFFFFF"
   error-subtle: "#FEF2F2"
   error-border: "#FECACA"
@@ -121,9 +121,9 @@ spacing:
 
 ## Elevation & Depth
 
-Visual hierarchy relies on **tonal surface layering** and crisp **`1px` hairline borders** (`#DFE4E2`) rather than heavy drop shadows:
+Visual hierarchy relies on **tonal surface layering** and crisp **`1px` hairline borders** (`#E2E8F0`) rather than heavy drop shadows:
 
-- **Base layer (`#F7F8F7`)**: Application canvas and secondary review/preview background.
+- **Base layer (`#F8FAFC`)**: Application canvas and secondary review/preview background.
 - **Sheet layer (`#FFFFFF`)**: Primary editing panes, navigation header, toolbars, and rule cards.
 - **Floating layer (`#FFFFFF` + `shadow-lg` / `shadow-xl`)**: Reserved strictly for transient overlays that sit above the document plane, including inline selection/edit popovers, `Dialog`, `AlertDialog`, `Sheet` drawer, `Select` menus, and copy-confirmation toasts.
 
@@ -227,8 +227,8 @@ components:
 ## Do's and Don'ts
 
 - **Do** keep all font families strictly local (system UI and system monospace) so DevTools Network stays at zero external requests.
-- **Do** reserve `#1B4D47` (`primary`) for primary CTA buttons, active filter pills, and redacted tokens so visual priority remains unmistakable.
-- **Do** maintain WCAG AA contrast (`>= 4.5:1`) for all muted text (`#52605C` on `#FFFFFF` and `#F7F8F7`) and semantic status banners.
+- **Do** reserve `#4F46E5` (`primary`) for primary CTA buttons, active filter pills, and redacted tokens so visual priority remains unmistakable.
+- **Do** maintain WCAG AA contrast (`>= 4.5:1`) for all muted text (`#475569` on `#FFFFFF` and `#F8FAFC`) and semantic status banners.
 - **Do** use `tabular-nums` for every dynamic counter, character total, and match ratio.
 - **Don't** add external `<link>` font requests, CDN assets, or remote icons.
 - **Don't** use `transition-all`; always declare explicit CSS transition properties (`transition-colors`, `transition-transform`, `transition-opacity`).
