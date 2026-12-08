@@ -5,19 +5,29 @@ import { useAppStore } from '@/store/useAppStore';
 import { useRulesStore } from '@/store/useRulesStore';
 import { useMappingStore } from '@/store/useMappingStore';
 import { runRuleEngine, type RawDetection } from '@/engine/rules';
-import { areSpansEqual, projectSpansAcrossEdit, resolveConflicts, toRedactionSpans } from '@/engine/merger';
+import {
+  areSpansEqual,
+  projectSpansAcrossEdit,
+  resolveConflicts,
+  toRedactionSpans,
+} from '@/engine/merger';
+import { mapSpansToSegments, parseDocx } from '@/engine/documents/docxProcessor';
+import { expandManualMarks } from '@/engine/documents/manualMarks';
 import { getEngineWorker } from '@/workers/workerClient';
 import type { EntityCategory, RedactionSpan } from '@/types';
 
 export function WorkbenchPage() {
   const {
+    inputMode,
     sourceText,
     locale,
     manualMarks,
     disabledOccurrences,
     customPlaceholders,
     nerRevision,
+    docxBatch,
     setSpans,
+    updateDocxItem,
   } = useAppStore();
   const { enabledRules, whitelistRaw, customTermsRaw } = useRulesStore();
   const allocateDraftPlaceholder = useMappingStore((s) => s.allocateDraftPlaceholder);
@@ -31,7 +41,221 @@ export function WorkbenchPage() {
     nerRevision: number;
   } | null>(null);
 
+  // Per-docx NER cache keyed by item.id
+  const docxNerCacheRef = useRef<
+    Map<
+      string,
+      {
+        hits: RawDetection[];
+        nerRevision: number;
+        enabledRules: typeof enabledRules;
+        whitelistRaw: string;
+        customTermsRaw: string;
+      }
+    >
+  >(new Map());
+  const parsingIdsRef = useRef<Set<string>>(new Set());
+
+  // 1. Parse newly added .docx files in the batch
   useEffect(() => {
+    if (inputMode !== 'docx_batch') return;
+
+    const pending = docxBatch.filter(
+      (item) => item.status === 'parsing' && !parsingIdsRef.current.has(item.id),
+    );
+    if (pending.length === 0) return;
+
+    for (const item of pending) {
+      parsingIdsRef.current.add(item.id);
+      void (async () => {
+        try {
+          const parsed = await parseDocx(item.buffer.slice(0));
+          updateDocxItem(item.id, { parsed, status: 'detecting' });
+        } catch (err) {
+          console.error('[DocVeil] Failed to parse .docx:', item.name, err);
+          updateDocxItem(item.id, {
+            status: 'error',
+            errorMessage:
+              locale === 'zh'
+                ? '文档解析失败：请确认文件未损坏且未加密。'
+                : 'Failed to parse .docx: please ensure the file is valid and unencrypted.',
+          });
+        } finally {
+          parsingIdsRef.current.delete(item.id);
+        }
+      })();
+    }
+  }, [inputMode, docxBatch, locale, updateDocxItem]);
+
+  // 2. Multi-document .docx batch detection + shared placeholder allocation
+  const batchSignature = docxBatch
+    .map(
+      (item) =>
+        `${item.id}:${item.status}:${item.parsed ? item.parsed.extractedText.length : 0}:${item.manualMarks.length}:${Object.keys(item.disabledOccurrences).length}`,
+    )
+    .join('|');
+
+  useEffect(() => {
+    if (inputMode !== 'docx_batch') return;
+
+    const currentBatch = useAppStore.getState().docxBatch;
+    const activeIds = new Set(currentBatch.map((i) => i.id));
+    for (const cachedId of docxNerCacheRef.current.keys()) {
+      if (!activeIds.has(cachedId)) docxNerCacheRef.current.delete(cachedId);
+    }
+
+    const parsedItems = currentBatch.filter((i) => i.parsed !== null && i.status !== 'error');
+    if (parsedItems.length === 0) return;
+
+    let cancelled = false;
+
+    const whitelist = whitelistRaw
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'));
+    const customTerms = customTermsRaw
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'));
+    const whitelistSet = new Set(whitelist);
+
+    const recomputeAllDocxSpans = () => {
+      if (cancelled) return;
+      const latestBatch = useAppStore.getState().docxBatch;
+      const draftMap = new Map<string, string>();
+      const draftCounters: Partial<Record<EntityCategory, number>> = {};
+
+      for (const item of latestBatch) {
+        if (!item.parsed || item.status === 'error') continue;
+        const text = item.parsed.extractedText;
+
+        const fastHits = runRuleEngine(text, {
+          enabledRules,
+          whitelist,
+          customTerms,
+        });
+        const cachedNer = docxNerCacheRef.current.get(item.id)?.hits ?? [];
+        const filteredNer = cachedNer.filter(
+          (h) =>
+            (h.category === 'person' && enabledRules.person) ||
+            (h.category === 'organization' && enabledRules.organization) ||
+            (h.category === 'address' && enabledRules.address),
+        );
+        const manualHits = expandManualMarks(text, item.manualMarks, item);
+
+        const resolved = resolveConflicts(
+          [...fastHits, ...filteredNer, ...manualHits],
+          whitelistSet,
+        );
+
+        const baseSpans = toRedactionSpans(resolved, (normalizedKey, category) => {
+          if (customPlaceholders[normalizedKey]) {
+            return customPlaceholders[normalizedKey];
+          }
+          return allocateDraftPlaceholder(
+            normalizedKey,
+            category,
+            locale,
+            draftMap,
+            draftCounters,
+          );
+        });
+
+        // Attach blockIndex & segmentId location metadata and re-apply disabled overrides
+        const spanToSeg = mapSpansToSegments(item.parsed.segments, baseSpans);
+        const occCounts = new Map<string, number>();
+
+        const finalSpans: RedactionSpan[] = baseSpans.map((sp) => {
+          const seg = spanToSeg.get(sp.id);
+          const idx = occCounts.get(sp.original) ?? 0;
+          occCounts.set(sp.original, idx + 1);
+          const occKey = `${sp.original}::${idx}`;
+          return {
+            ...sp,
+            enabled: !item.disabledOccurrences[occKey],
+            location: seg
+              ? { blockIndex: seg.blockIndex, segmentId: seg.id }
+              : undefined,
+          };
+        });
+
+        const needsStatusUpdate = item.status === 'detecting';
+        if (!areSpansEqual(item.spans, finalSpans) || needsStatusUpdate) {
+          updateDocxItem(item.id, {
+            spans: finalSpans,
+            status: 'ready',
+          });
+        }
+      }
+    };
+
+    // Fast synchronous pass across all docs in the batch
+    recomputeAllDocxSpans();
+
+    // Background async NER pass for any doc whose NER cache is stale
+    const anySemanticEnabled =
+      enabledRules.person || enabledRules.organization || enabledRules.address;
+    if (anySemanticEnabled) {
+      void (async () => {
+        try {
+          const worker = getEngineWorker();
+          const ready = await worker.isNerReady();
+          if (cancelled || !ready) return;
+
+          for (const item of parsedItems) {
+            if (cancelled || !item.parsed) return;
+            const cached = docxNerCacheRef.current.get(item.id);
+            const stale =
+              !cached ||
+              cached.nerRevision !== nerRevision ||
+              cached.enabledRules !== enabledRules ||
+              cached.whitelistRaw !== whitelistRaw ||
+              cached.customTermsRaw !== customTermsRaw;
+
+            if (!stale) continue;
+
+            const combined = await worker.analyzeText(
+              item.parsed.extractedText,
+              { enabledRules, whitelist, customTerms },
+              true,
+            );
+            if (cancelled) return;
+
+            docxNerCacheRef.current.set(item.id, {
+              hits: combined.filter((d) => d.source === 'ner'),
+              nerRevision,
+              enabledRules,
+              whitelistRaw,
+              customTermsRaw,
+            });
+            recomputeAllDocxSpans();
+          }
+        } catch (err) {
+          console.error('[DocVeil] Batch NER pass failed:', err);
+        }
+      })();
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    inputMode,
+    batchSignature,
+    locale,
+    enabledRules,
+    whitelistRaw,
+    customTermsRaw,
+    customPlaceholders,
+    nerRevision,
+    allocateDraftPlaceholder,
+    updateDocxItem,
+  ]);
+
+  // 3. Single text / non-docx file detection pipeline
+  useEffect(() => {
+    if (inputMode === 'docx_batch') return;
+
     if (!sourceText.trim()) {
       prevNerRef.current = { text: '', hits: [] };
       lastWorkerInputsRef.current = null;
@@ -53,36 +277,7 @@ export function WorkbenchPage() {
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith('#'));
 
-    // Expand manual marks into RawDetections with highest priority
-    const manualDetections: RawDetection[] = [];
-    for (const mark of manualMarks) {
-      if (!mark.text) continue;
-      if (mark.applyAll) {
-        let idx = sourceText.indexOf(mark.text);
-        while (idx !== -1) {
-          manualDetections.push({
-            start: idx,
-            end: idx + mark.text.length,
-            original: mark.text,
-            category: mark.category,
-            source: 'manual',
-          });
-          idx = sourceText.indexOf(mark.text, idx + mark.text.length);
-        }
-      } else if (
-        mark.start !== undefined &&
-        mark.end !== undefined &&
-        sourceText.slice(mark.start, mark.end) === mark.text
-      ) {
-        manualDetections.push({
-          start: mark.start,
-          end: mark.end,
-          original: mark.text,
-          category: mark.category,
-          source: 'manual',
-        });
-      }
-    }
+    const manualDetections = expandManualMarks(sourceText, manualMarks);
 
     const applyAndSet = (detections: RawDetection[]) => {
       if (cancelled) return;
@@ -97,7 +292,6 @@ export function WorkbenchPage() {
         return allocateDraftPlaceholder(normalizedKey, category, locale, draftMap, draftCounters);
       });
 
-      // Re-apply preserved per-occurrence keep/redact overrides
       const occCounts = new Map<string, number>();
       const finalSpans: RedactionSpan[] = baseSpans.map((sp) => {
         const idx = occCounts.get(sp.original) ?? 0;
@@ -125,7 +319,6 @@ export function WorkbenchPage() {
         (h.category === 'address' && enabledRules.address),
     );
 
-    // 1. Instant synchronous rule pass (<10ms), preserving projected NER hits
     const fastHits = runRuleEngine(sourceText, {
       enabledRules,
       whitelist,
@@ -133,7 +326,6 @@ export function WorkbenchPage() {
     });
     applyAndSet([...fastHits, ...filteredProjectedNer]);
 
-    // 2. Debounced async Web Worker pass (includes local multilingual ONNX NER when ready)
     const anySemanticEnabled =
       enabledRules.person || enabledRules.organization || enabledRules.address;
     const prevInputs = lastWorkerInputsRef.current;
@@ -187,6 +379,7 @@ export function WorkbenchPage() {
       if (timerId !== undefined) clearTimeout(timerId);
     };
   }, [
+    inputMode,
     sourceText,
     locale,
     enabledRules,

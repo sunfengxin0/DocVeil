@@ -1,15 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Download, Check, Pencil, ArrowRight, ShieldOff, X } from 'lucide-react';
-import { useAppStore } from '@/store/useAppStore';
+import { Copy, Download, Check, Pencil, ArrowRight, ShieldOff, X, Loader2 } from 'lucide-react';
+import { selectActiveDocx, useAppStore } from '@/store/useAppStore';
 import { useMappingStore } from '@/store/useMappingStore';
 import { useRulesStore } from '@/store/useRulesStore';
 import { buildRedactedText } from '@/engine/merger';
+import { createDocxExportBundle, triggerBrowserDownload } from '@/engine/documents/exportBundle';
+import { DocxReviewViewer } from '@/components/workbench/DocxReviewViewer';
+import { RedactionPill } from '@/components/workbench/RedactionPill';
+import {
+  emitScrollSync,
+  isScrollSyncLockedFor,
+  subscribeScrollSync,
+} from '@/lib/scrollSync';
 import { RULE_DEFINITIONS, UI_TEXT } from '@/i18n/messages';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
+import { getCategoryColor } from '@/lib/categoryColors';
 import type { EntityCategory, RedactionSpan } from '@/types';
 
 function getCategoryLabel(category: EntityCategory, locale: 'zh' | 'en'): string {
@@ -41,7 +50,10 @@ export function ReviewPane() {
     locale,
     inputMode,
     sourceText,
-    spans,
+    spans: singleSpans,
+    docxBatch,
+    activeDocxId,
+    includeExportGlossary,
     isDemoContent,
     toggleSpanEnabled,
     setAllSameTermEnabled,
@@ -49,9 +61,16 @@ export function ReviewPane() {
     setCustomPlaceholder,
     setFocusedSpanId,
     setActiveView,
+    setIncludeExportGlossary,
   } = useAppStore();
   const { entries: vaultEntries, commitEntries } = useMappingStore();
   const addToWhitelist = useRulesStore((s) => s.addToWhitelist);
+
+  const activeDocx = selectActiveDocx({ inputMode, docxBatch, activeDocxId });
+
+  const spans = inputMode === 'docx_batch' ? (activeDocx?.spans ?? []) : singleSpans;
+  const activeSourceText =
+    inputMode === 'docx_batch' ? (activeDocx?.parsed?.extractedText ?? '') : sourceText;
 
   const [viewMode, setViewMode] = useState<'review' | 'entities'>('review');
   const [selectedCategory, setSelectedCategory] = useState<EntityCategory | 'all'>('all');
@@ -59,14 +78,40 @@ export function ReviewPane() {
   const [popoverPos, setPopoverPos] = useState<PopoverPos | null>(null);
   const [customDraft, setCustomDraft] = useState('');
   const [customError, setCustomError] = useState('');
-  const [copiedToast, setCopiedToast] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [copiedFlag, setCopiedFlag] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   const popoverRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const t = UI_TEXT[locale];
-  const redactedText = useMemo(() => buildRedactedText(sourceText, spans), [sourceText, spans]);
+  const redactedText = useMemo(
+    () => buildRedactedText(activeSourceText, spans),
+    [activeSourceText, spans],
+  );
   const activeCount = spans.filter((s) => s.enabled).length;
+  const readyDocxCount = docxBatch.filter((d) => d.parsed !== null && d.status !== 'error').length;
+
+  // Reset category filter if switching documents makes it empty
+  useEffect(() => {
+    setSelectedCategory('all');
+    setEditingSpan(null);
+  }, [activeDocxId, inputMode]);
+
+  // Plain-text mode: listen to scroll ratio from SourcePane <textarea>
+  useEffect(() => {
+    if (inputMode !== 'text' || viewMode !== 'review') return;
+    return subscribeScrollSync((event) => {
+      if (event.type !== 'ratio' || event.from !== 'left') return;
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (maxScroll > 0) {
+        el.scrollTop = Math.round(event.ratio * maxScroll);
+      }
+    });
+  }, [inputMode, viewMode]);
 
   // Close popover on Escape or outside click
   useEffect(() => {
@@ -113,6 +158,12 @@ export function ReviewPane() {
       if (existing) {
         existing.total += 1;
         if (sp.enabled) existing.enabledCount += 1;
+        if (
+          existing.representative.location?.blockIndex === undefined &&
+          sp.location?.blockIndex !== undefined
+        ) {
+          existing.representative = sp;
+        }
       } else {
         termMap.set(sp.normalizedKey, {
           normalizedKey: sp.normalizedKey,
@@ -131,9 +182,16 @@ export function ReviewPane() {
     }));
   }, [spans, selectedCategory]);
 
-  const commitActiveSpans = () => {
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((cur) => (cur === msg ? null : cur));
+    }, 5000);
+  };
+
+  const commitSpansToVault = (targetSpans: RedactionSpan[]) => {
     if (isDemoContent) return;
-    const active = spans.filter((s) => s.enabled);
+    const active = targetSpans.filter((s) => s.enabled);
     if (active.length === 0) return;
     const nextCounters: Partial<Record<EntityCategory, number>> = {};
     for (const sp of active) {
@@ -156,9 +214,61 @@ export function ReviewPane() {
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(redactedText);
-    commitActiveSpans();
-    setCopiedToast(true);
-    setTimeout(() => setCopiedToast(false), 4500);
+    commitSpansToVault(spans);
+    setCopiedFlag(true);
+    setTimeout(() => setCopiedFlag(false), 2500);
+    showToast(
+      locale === 'zh'
+        ? isDemoContent
+          ? '已复制示范文本（未写入映射本）'
+          : '已复制并更新映射本'
+        : isDemoContent
+          ? 'Sample copied (vault unchanged)'
+          : 'Copied & vault updated',
+    );
+  };
+
+  const handleExportDocx = async (scope: 'all' | 'current') => {
+    const targets =
+      scope === 'current'
+        ? activeDocx
+          ? [activeDocx]
+          : []
+        : docxBatch.filter((item) => item.parsed !== null && item.status !== 'error');
+
+    if (targets.length === 0) return;
+
+    setIsExporting(true);
+    try {
+      const result = await createDocxExportBundle(targets, {
+        includeGlossary: includeExportGlossary,
+        locale,
+      });
+      triggerBrowserDownload(result.blob, result.filename);
+
+      // Commit all active spans from exported docs into persistent Mapping Vault
+      const allExportedSpans = targets.flatMap((d) => d.spans);
+      commitSpansToVault(allExportedSpans);
+
+      showToast(
+        locale === 'zh'
+          ? result.glossaryCount > 0
+            ? `已导出 ${result.exportedCount} 份文档与导出词表（${result.glossaryCount} 条），并更新映射本`
+            : `已导出 ${result.exportedCount} 份脱敏文档并更新映射本`
+          : result.glossaryCount > 0
+            ? `Exported ${result.exportedCount} doc(s) + Export Glossary (${result.glossaryCount} terms)`
+            : `Exported ${result.exportedCount} redacted doc(s) & updated vault`,
+      );
+    } catch (err) {
+      console.error('[DocVeil] Export .docx failed:', err);
+      showToast(
+        locale === 'zh'
+          ? '导出失败，请检查文档状态后重试'
+          : 'Export failed, please retry',
+      );
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const openEditor = (span: RedactionSpan, anchorEl: HTMLElement) => {
@@ -195,7 +305,9 @@ export function ReviewPane() {
     const vaultConflict = vaultEntries.some(
       (e) => e.placeholder === formatted && e.normalizedKey !== editingSpan.normalizedKey,
     );
-    const docConflict = spans.some(
+    const allCurrentSpans =
+      inputMode === 'docx_batch' ? docxBatch.flatMap((d) => d.spans) : spans;
+    const docConflict = allCurrentSpans.some(
       (s) => s.placeholder === formatted && s.normalizedKey !== editingSpan.normalizedKey,
     );
 
@@ -211,7 +323,7 @@ export function ReviewPane() {
   };
 
   const renderAnnotated = () => {
-    if (!sourceText) {
+    if (!activeSourceText) {
       return (
         <p className="text-sm text-muted-foreground">
           {locale === 'zh'
@@ -227,74 +339,39 @@ export function ReviewPane() {
     const occCounts = new Map<string, number>();
 
     for (const sp of sorted) {
-      if (sp.start < cursor || sp.end > sourceText.length) continue;
+      if (sp.start < cursor || sp.end > activeSourceText.length) continue;
 
       if (sp.start > cursor) {
-        nodes.push(<span key={`txt-${cursor}`}>{sourceText.slice(cursor, sp.start)}</span>);
+        nodes.push(<span key={`txt-${cursor}`}>{activeSourceText.slice(cursor, sp.start)}</span>);
       }
 
       const occIdx = occCounts.get(sp.normalizedKey) ?? 0;
       occCounts.set(sp.normalizedKey, occIdx + 1);
-      const isDimmed = selectedCategory !== 'all' && sp.category !== selectedCategory;
 
       nodes.push(
-        <span
+        <RedactionPill
           key={`span-${sp.normalizedKey}-${occIdx}`}
-          className={cn(
-            'group relative mx-0.5 inline-flex items-center rounded align-baseline leading-[1.35] transition-colors duration-150',
-            isDimmed && 'opacity-35',
-            sp.enabled
-              ? 'bg-accent text-accent-foreground ring-1 ring-primary/20 hover:bg-accent/80'
-              : 'border border-dashed border-border bg-muted text-muted-foreground hover:bg-muted/80',
-          )}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              toggleSpanEnabled(sp.id);
-              setFocusedSpanId(sp.id);
-            }}
-            title={
-              sp.enabled
-                ? locale === 'zh'
-                  ? `点击保留原文：${sp.original}`
-                  : `Click to keep original: ${sp.original}`
-                : locale === 'zh'
-                  ? `点击恢复脱敏：${sp.placeholder}`
-                  : `Click to redact as ${sp.placeholder}`
+          span={sp}
+          locale={locale}
+          dimmed={selectedCategory !== 'all' && sp.category !== selectedCategory}
+          onToggle={(target) => {
+            toggleSpanEnabled(target.id);
+            setFocusedSpanId(target.id);
+            if (inputMode === 'text') {
+              emitScrollSync(
+                { type: 'text_range', from: 'right', start: target.start, end: target.end },
+                350,
+              );
             }
-            className="inline-flex items-baseline gap-1 py-0.5 pl-1.5 pr-1 text-left leading-[1.35] cursor-pointer"
-          >
-            {sp.enabled ? (
-              <>
-                <span className="font-mono text-[13px] font-medium text-primary">
-                  {sp.placeholder}
-                </span>
-                <span className="text-[13px] text-muted-foreground">{sp.original}</span>
-              </>
-            ) : (
-              <span className="text-[13px] text-muted-foreground line-through">{sp.original}</span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              const wrapper = e.currentTarget.parentElement ?? e.currentTarget;
-              openEditor(sp, wrapper);
-            }}
-            title={locale === 'zh' ? '编辑代号 / 批量操作' : 'Edit placeholder / batch actions'}
-            className="flex items-center self-stretch rounded-r px-1 text-primary/60 opacity-75 transition-colors duration-150 hover:bg-primary/15 hover:text-primary hover:opacity-100 cursor-pointer"
-          >
-            <Pencil className="h-3 w-3" />
-          </button>
-        </span>,
+          }}
+          onEdit={openEditor}
+        />,
       );
       cursor = sp.end;
     }
 
-    if (cursor < sourceText.length) {
-      nodes.push(<span key="txt-end">{sourceText.slice(cursor)}</span>);
+    if (cursor < activeSourceText.length) {
+      nodes.push(<span key="txt-end">{activeSourceText.slice(cursor)}</span>);
     }
     return <div className="whitespace-pre-wrap text-sm leading-8 text-foreground">{nodes}</div>;
   };
@@ -313,6 +390,7 @@ export function ReviewPane() {
         {groupedByCategory.map(({ category, terms }) => {
           const catTotal = terms.reduce((acc, item) => acc + item.total, 0);
           const catEnabled = terms.reduce((acc, item) => acc + item.enabledCount, 0);
+          const catColor = getCategoryColor(category);
 
           return (
             <div
@@ -321,6 +399,7 @@ export function ReviewPane() {
             >
               <div className="flex items-center justify-between border-b border-border bg-muted/50 px-3.5 py-2 text-[13px]">
                 <div className="flex items-center gap-2">
+                  <span className={cn('h-2 w-2 shrink-0 rounded-full', catColor.dot)} />
                   <span className="font-semibold text-foreground">
                     {getCategoryLabel(category, locale)}
                   </span>
@@ -361,18 +440,37 @@ export function ReviewPane() {
                   return (
                     <li
                       key={term.normalizedKey}
-                      className="flex items-center justify-between gap-2 px-3.5 py-2 text-[13px] transition-colors duration-150 hover:bg-muted/40"
+                      onClick={() => {
+                        const rep = term.representative;
+                        if (inputMode === 'docx_batch' && rep.location?.blockIndex !== undefined) {
+                          emitScrollSync(
+                            { type: 'block', from: 'right', blockIndex: rep.location.blockIndex, highlight: true },
+                            450,
+                          );
+                        } else if (inputMode === 'text') {
+                          emitScrollSync(
+                            { type: 'text_range', from: 'right', start: rep.start, end: rep.end },
+                            350,
+                          );
+                        }
+                      }}
+                      className="flex cursor-pointer items-center justify-between gap-2 px-3.5 py-2 text-[13px] transition-colors duration-150 hover:bg-muted/40"
                     >
-                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
-                        <Checkbox
-                          checked={checkedState}
-                          onCheckedChange={() => setAllSameTermEnabled(term.normalizedKey, !allEnabled)}
-                        />
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex items-center"
+                        >
+                          <Checkbox
+                            checked={checkedState}
+                            onCheckedChange={() => setAllSameTermEnabled(term.normalizedKey, !allEnabled)}
+                          />
+                        </span>
                         <span
                           className={cn(
                             'shrink-0 font-mono font-medium',
                             allEnabled || partial
-                              ? 'text-primary'
+                              ? catColor.text
                               : 'text-muted-foreground line-through',
                           )}
                         >
@@ -390,7 +488,7 @@ export function ReviewPane() {
                         >
                           {term.original}
                         </span>
-                      </label>
+                      </div>
 
                       <div className="flex shrink-0 items-center gap-2">
                         <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[13px] text-muted-foreground tabular-nums">
@@ -404,7 +502,7 @@ export function ReviewPane() {
                             e.stopPropagation();
                             openEditor(term.representative, e.currentTarget);
                           }}
-                          title={locale === 'zh' ? '编辑代号 / 白名单' : 'Edit / Whitelist'}
+                          title={locale === 'zh' ? '编辑代号 / 白名单' : 'Edit / whitelist'}
                           className="text-muted-foreground hover:bg-accent hover:text-accent-foreground"
                         >
                           <Pencil className="h-3.5 w-3.5" />
@@ -451,7 +549,7 @@ export function ReviewPane() {
             type="button"
             onClick={() => setSelectedCategory('all')}
             className={cn(
-              'rounded-full px-2.5 py-0.5 font-medium tabular-nums transition-colors duration-150 cursor-pointer',
+              'cursor-pointer rounded-full px-2.5 py-0.5 font-medium tabular-nums transition-colors duration-150',
               selectedCategory === 'all'
                 ? 'bg-primary text-primary-foreground'
                 : 'bg-muted text-foreground hover:bg-muted/80',
@@ -460,21 +558,31 @@ export function ReviewPane() {
             {locale === 'zh' ? '全部' : 'All'} {spans.length}
           </button>
 
-          {categoryCounts.map(([cat, stats]) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setSelectedCategory(selectedCategory === cat ? 'all' : cat)}
-              className={cn(
-                'rounded-full px-2.5 py-0.5 font-medium tabular-nums transition-colors duration-150 cursor-pointer',
-                selectedCategory === cat
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-muted text-foreground hover:bg-muted/80',
-              )}
-            >
-              {getCategoryLabel(cat, locale)} {stats.enabled}/{stats.total}
-            </button>
-          ))}
+          {categoryCounts.map(([cat, stats]) => {
+            const catColor = getCategoryColor(cat);
+            const isActive = selectedCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(isActive ? 'all' : cat)}
+                className={cn(
+                  'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-0.5 font-medium tabular-nums transition-colors duration-150',
+                  isActive ? catColor.filterActive : catColor.filterInactive,
+                )}
+              >
+                <span
+                  className={cn(
+                    'h-1.5 w-1.5 shrink-0 rounded-full',
+                    isActive ? 'bg-white' : catColor.dot,
+                  )}
+                />
+                <span>
+                  {getCategoryLabel(cat, locale)} {stats.enabled}/{stats.total}
+                </span>
+              </button>
+            );
+          })}
 
           {selectedCategory !== 'all' && (
             <div className="ml-auto flex items-center gap-1.5">
@@ -503,12 +611,37 @@ export function ReviewPane() {
       {/* Review / Categorized Entity List content */}
       <div
         ref={scrollContainerRef}
-        onScroll={() => {
+        onScroll={(e) => {
           if (editingSpan) setEditingSpan(null);
+          if (inputMode === 'text' && viewMode === 'review' && !isScrollSyncLockedFor('right')) {
+            const el = e.currentTarget;
+            const maxScroll = el.scrollHeight - el.clientHeight;
+            if (maxScroll > 0) {
+              emitScrollSync({ type: 'ratio', from: 'right', ratio: el.scrollTop / maxScroll });
+            }
+          }
         }}
         className="min-h-0 flex-1 overflow-auto p-4"
       >
-        {viewMode === 'review' ? renderAnnotated() : renderEntityList()}
+        {viewMode === 'review' ? (
+          inputMode === 'docx_batch' && activeDocx ? (
+            <DocxReviewViewer
+              item={activeDocx}
+              locale={locale}
+              selectedCategory={selectedCategory}
+              scrollContainerRef={scrollContainerRef}
+              onToggleSpan={(sp) => {
+                toggleSpanEnabled(sp.id);
+                setFocusedSpanId(sp.id);
+              }}
+              onEditSpan={openEditor}
+            />
+          ) : (
+            renderAnnotated()
+          )
+        ) : (
+          renderEntityList()
+        )}
       </div>
 
       {/* Anchored inline edit popover directly below the clicked entity */}
@@ -601,24 +734,16 @@ export function ReviewPane() {
         </div>
       )}
 
-      {/* Copy success toast with jump-to-restore link */}
-      {copiedToast && (
+      {/* Action success toast with jump-to-restore link */}
+      {toastMessage && (
         <div className="absolute right-4 bottom-16 z-20 flex items-center gap-3 rounded-lg bg-foreground px-3.5 py-2.5 text-[13px] text-background shadow-lg">
-          <span>
-            {locale === 'zh'
-              ? isDemoContent
-                ? '已复制示范文本（未写入映射本）'
-                : '已复制并更新映射本'
-              : isDemoContent
-                ? 'Sample copied (vault unchanged)'
-                : 'Copied & vault updated'}
-          </span>
+          <span>{toastMessage}</span>
           <button
             type="button"
             onClick={() => setActiveView('restore')}
-            className="flex items-center gap-1 font-medium text-accent underline-offset-4 hover:underline cursor-pointer"
+            className="flex cursor-pointer items-center gap-1 font-medium text-accent underline-offset-4 hover:underline"
           >
-            {locale === 'zh' ? '去还原 AI 回复' : 'Restore AI Reply'}
+            {locale === 'zh' ? '去还原 AI 回复' : 'Restore AI reply'}
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -626,21 +751,70 @@ export function ReviewPane() {
 
       {/* Footer actions */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-3 py-2.5 sm:px-4">
-        <span className="text-[13px] text-muted-foreground">{t.footerNotice}</span>
+        {inputMode === 'docx_batch' ? (
+          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-foreground select-none">
+            <Checkbox
+              checked={includeExportGlossary}
+              onCheckedChange={(checked) => setIncludeExportGlossary(checked === true)}
+            />
+            <span>
+              {locale === 'zh'
+                ? '附带本次导出词表（.json + .csv）'
+                : 'Include export glossary (.json + .csv)'}
+            </span>
+          </label>
+        ) : (
+          <span className="text-[13px] text-muted-foreground">{t.footerNotice}</span>
+        )}
+
         <div className="flex shrink-0 items-center gap-2">
           <Button
             type="button"
             variant={inputMode === 'text' ? 'default' : 'outline'}
             size="sm"
-            disabled={!sourceText}
+            disabled={!activeSourceText}
             onClick={() => void handleCopy()}
           >
-            {copiedToast ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedFlag ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             {t.copyRedacted}
           </Button>
 
+          {inputMode === 'docx_batch' && (
+            <>
+              {docxBatch.length > 1 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isExporting || !activeDocx?.parsed || activeDocx.status === 'error'}
+                  onClick={() => void handleExportDocx('current')}
+                >
+                  {locale === 'zh' ? '仅导出当前' : 'Export current'}
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                className="tabular-nums"
+                disabled={isExporting || readyDocxCount === 0}
+                onClick={() => void handleExportDocx('all')}
+              >
+                {isExporting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                {docxBatch.length > 1
+                  ? locale === 'zh'
+                    ? `导出全部 ${readyDocxCount} 份文档`
+                    : `Export all (${readyDocxCount})`
+                  : t.exportRedacted}
+              </Button>
+            </>
+          )}
+
           {inputMode === 'file' && (
-            <Button type="button" size="sm" onClick={commitActiveSpans}>
+            <Button type="button" size="sm" onClick={() => commitSpansToVault(spans)}>
               <Download className="h-3.5 w-3.5" />
               {t.exportRedacted}
             </Button>

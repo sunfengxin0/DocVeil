@@ -44,7 +44,24 @@ export const useMappingStore = create<MappingState>()(
           const merged = [...state.entries];
 
           for (const item of items) {
-            if (existingByKey.has(item.normalizedKey)) continue;
+            const existing = existingByKey.get(item.normalizedKey);
+            if (existing) {
+              if (existing.placeholder === item.placeholder) continue;
+              if (!existingPlaceholders.has(item.placeholder)) {
+                const updated: MappingEntry = {
+                  ...existing,
+                  placeholder: item.placeholder,
+                };
+                const idx = merged.findIndex((e) => e.id === existing.id);
+                if (idx !== -1) {
+                  merged[idx] = updated;
+                }
+                existingPlaceholders.delete(existing.placeholder);
+                existingPlaceholders.add(item.placeholder);
+                existingByKey.set(item.normalizedKey, updated);
+              }
+              continue;
+            }
             if (existingPlaceholders.has(item.placeholder)) continue;
             const entry: MappingEntry = {
               id: crypto.randomUUID(),

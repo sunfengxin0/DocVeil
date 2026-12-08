@@ -53,18 +53,17 @@ describe('4-group bilingual rule engine', () => {
     expect(resolved.some((r) => r.original === '1.2.3.4')).toBe(false);
   });
 
-  it('detects Chinese and English organizations with leading-particle trimming', () => {
-    const text = '我是作业帮公司的员工，华润置地有限公司与 Acme Global LLC 合作，本公司不参与。';
+  it('delegates organization detection strictly to NER (no regex over-matching)', () => {
+    const text =
+      '第四条 任意一方有权每季度发起一次合规抽检，抽检结果应抄送上海华润置地有限公司合规部李梅。Acme Global LLC 参与核验。';
     const raw = runRuleEngine(text, {
       enabledRules: allEnabled(),
       whitelist: [],
       customTerms: [],
     });
-    const orgs = resolveConflicts(raw, new Set())
-      .filter((r) => r.category === 'organization')
-      .map((r) => r.original);
+    const orgs = resolveConflicts(raw, new Set()).filter((r) => r.category === 'organization');
 
-    expect(orgs).toEqual(['作业帮公司', '华润置地有限公司', 'Acme Global LLC']);
+    expect(orgs).toEqual([]);
   });
 });
 

@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Upload, Sparkles, Eraser, X, Tag } from 'lucide-react';
+import {
+  Upload,
+  Sparkles,
+  Eraser,
+  X,
+  Tag,
+  Plus,
+  FileText,
+  Loader2,
+  AlertCircle,
+} from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -10,10 +20,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useAppStore } from '@/store/useAppStore';
+import { DocxSourceViewer, type DocxSelectionPayload } from '@/components/workbench/DocxSourceViewer';
+import {
+  emitScrollSync,
+  isScrollSyncLockedFor,
+  subscribeScrollSync,
+} from '@/lib/scrollSync';
+import { selectActiveDocx, useAppStore } from '@/store/useAppStore';
 import { RULE_DEFINITIONS, UI_TEXT } from '@/i18n/messages';
 import { cn } from '@/lib/utils';
-import type { EntityCategory, SupportedFileExt } from '@/types';
+import type { DocxSectionType, EntityCategory, SupportedFileExt } from '@/types';
 
 const DEMO_TEXT_ZH = `甲方：北京星辰科技有限公司（统一社会信用代码：91350100M000100Y43）
 联系人：张三，手机 138-0013-8000，微信：zhangsan_dev，QQ：520085583
@@ -27,6 +43,7 @@ IBAN: DE89 3704 0044 0532 0130 00, Payment Card: 4532 0151 1283 0366
 API Key: sk-proj-1234567890abcdefghijklmnop, Server: 192.168.10.24`;
 
 const SUPPORTED_EXTS = new Set<SupportedFileExt>(['txt', 'md', 'csv', 'docx', 'xlsx']);
+const MAX_FILE_BYTES = 30 * 1024 * 1024;
 
 interface PopoverPos {
   top: number;
@@ -37,6 +54,11 @@ interface SelectionDraft {
   text: string;
   start?: number;
   end?: number;
+  blockIndex?: number;
+  occurrenceInBlock?: number;
+  contextBefore?: string;
+  contextAfter?: string;
+  sectionHint?: DocxSectionType;
   pos: PopoverPos;
 }
 
@@ -86,11 +108,15 @@ const TEXTAREA_MIRROR_PROPS = [
   'tabSize',
 ] as const;
 
-function getTextareaSelectionAnchor(
+function measureTextareaSelection(
   textarea: HTMLTextAreaElement,
   start: number,
   end: number,
-): { left: number; top: number; bottom: number } | null {
+): {
+  viewportAnchor: { left: number; top: number; bottom: number };
+  contentTop: number;
+  contentHeight: number;
+} | null {
   const value = textarea.value;
   if (end <= start || start < 0 || end > value.length) return null;
 
@@ -122,15 +148,22 @@ function getTextareaSelectionAnchor(
     const spanRect = targetSpan.getBoundingClientRect();
     const taRect = textarea.getBoundingClientRect();
 
+    const contentTop = spanRect.top - mirrorRect.top;
+    const contentHeight = spanRect.height;
+
     const relLeft = spanRect.left - mirrorRect.left - textarea.scrollLeft;
-    const relTop = spanRect.top - mirrorRect.top - textarea.scrollTop;
+    const relTop = contentTop - textarea.scrollTop;
     const relBottom = spanRect.bottom - mirrorRect.top - textarea.scrollTop;
 
     const clampedTop = Math.min(Math.max(taRect.top, taRect.top + relTop), taRect.bottom);
     const clampedBottom = Math.min(Math.max(taRect.top, taRect.top + relBottom), taRect.bottom);
     const left = Math.min(Math.max(taRect.left, taRect.left + relLeft), taRect.right);
 
-    return { left, top: clampedTop, bottom: clampedBottom };
+    return {
+      viewportAnchor: { left, top: clampedTop, bottom: clampedBottom },
+      contentTop,
+      contentHeight,
+    };
   } finally {
     mirror.remove();
   }
@@ -138,40 +171,78 @@ function getTextareaSelectionAnchor(
 
 export function SourcePane() {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const docxAppendInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
+
   const {
     locale,
     inputMode,
     sourceText,
     loadedFile,
-    spans,
-    focusedSpanId,
+    docxBatch,
+    activeDocxId,
     setSourceText,
     setLoadedFile,
+    addDocxFiles,
+    setActiveDocxId,
+    removeDocxFile,
     addManualMark,
     clearWorkbench,
   } = useAppStore();
   const t = UI_TEXT[locale];
 
+  const activeDocx = selectActiveDocx({ inputMode, docxBatch, activeDocxId });
+
   const [selection, setSelection] = useState<SelectionDraft | null>(null);
   const [markCategory, setMarkCategory] = useState<EntityCategory>('person');
   const [applyAll, setApplyAll] = useState(true);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [fileDialog, setFileDialog] = useState<
-    null | { type: 'unsupported' } | { type: 'replace'; file: File; ext: SupportedFileExt }
+    | null
+    | { type: 'unsupported'; detail?: string }
+    | { type: 'replace_single'; file: File; ext: SupportedFileExt }
+    | { type: 'replace_with_docx'; files: File[] }
+    | { type: 'replace_with_demo' }
   >(null);
 
-  // Sync scroll/selection in textarea when user clicks an entity in ReviewPane
+  const showNotice = (msg: string) => {
+    setImportNotice(msg);
+    setTimeout(() => {
+      setImportNotice((cur) => (cur === msg ? null : cur));
+    }, 5000);
+  };
+
+  // Plain-text mode: listen to scroll sync & centered span focus from ReviewPane
   useEffect(() => {
-    if (!focusedSpanId || inputMode !== 'text' || !textareaRef.current) return;
-    const span = spans.find((s) => s.id === focusedSpanId);
-    if (!span) return;
-    const el = textareaRef.current;
-    el.focus();
-    el.setSelectionRange(span.start, span.end);
-  }, [focusedSpanId, inputMode, spans]);
+    if (inputMode !== 'text') return;
+    return subscribeScrollSync((event) => {
+      const el = textareaRef.current;
+      if (!el || event.from !== 'right') return;
+
+      if (event.type === 'ratio') {
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        if (maxScroll > 0) {
+          el.scrollTop = Math.round(event.ratio * maxScroll);
+        }
+      } else if (event.type === 'text_range') {
+        el.focus({ preventScroll: true });
+        el.setSelectionRange(event.start, event.end);
+        const measured = measureTextareaSelection(el, event.start, event.end);
+        if (measured) {
+          const desiredTop = Math.max(
+            0,
+            measured.contentTop + measured.contentHeight / 2 - el.clientHeight / 2,
+          );
+          const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+          el.scrollTo({ top: Math.min(desiredTop, maxScroll), behavior: 'smooth' });
+        }
+      }
+    });
+  }, [inputMode]);
 
   const captureTextareaSelection = useCallback(
     (fallbackClientX?: number, fallbackClientY?: number) => {
@@ -195,8 +266,9 @@ export function SourcePane() {
       const trimmedStart = start + leadWs;
       const trimmedEnd = trimmedStart + trimmed.length;
 
+      const measured = measureTextareaSelection(el, trimmedStart, trimmedEnd);
       const anchor =
-        getTextareaSelectionAnchor(el, trimmedStart, trimmedEnd) ??
+        measured?.viewportAnchor ??
         (fallbackClientX !== undefined && fallbackClientY !== undefined
           ? {
               left: fallbackClientX,
@@ -232,10 +304,10 @@ export function SourcePane() {
     return () => window.removeEventListener('mouseup', handleWindowMouseUp);
   }, [captureTextareaSelection]);
 
-  // Clear popover when text or mode changes
+  // Clear popover when active document, text, or mode changes
   useEffect(() => {
     setSelection(null);
-  }, [sourceText, inputMode]);
+  }, [sourceText, inputMode, activeDocxId]);
 
   // Close popover on Escape or outside click (ignoring portaled Radix Select menus)
   useEffect(() => {
@@ -292,6 +364,22 @@ export function SourcePane() {
     });
   };
 
+  const handleDocxTextSelected = useCallback((payload: DocxSelectionPayload | null) => {
+    if (!payload) {
+      setSelection(null);
+      return;
+    }
+    setSelection({
+      text: payload.text,
+      blockIndex: payload.blockIndex,
+      occurrenceInBlock: payload.occurrenceInBlock,
+      contextBefore: payload.contextBefore,
+      contextAfter: payload.contextAfter,
+      sectionHint: payload.sectionHint,
+      pos: computePopoverPos(payload.anchor),
+    });
+  }, []);
+
   const handleConfirmMark = () => {
     if (!selection) return;
     addManualMark({
@@ -300,11 +388,16 @@ export function SourcePane() {
       applyAll,
       start: selection.start,
       end: selection.end,
+      blockIndex: selection.blockIndex,
+      occurrenceInBlock: selection.occurrenceInBlock,
+      contextBefore: selection.contextBefore,
+      contextAfter: selection.contextAfter,
+      sectionHint: selection.sectionHint,
     });
     setSelection(null);
   };
 
-  const applyFile = async (file: File, ext: SupportedFileExt) => {
+  const applySingleFile = async (file: File, ext: SupportedFileExt) => {
     const buffer = await file.arrayBuffer();
     const text = ext === 'txt' || ext === 'md' || ext === 'csv' ? await file.text() : '';
     setLoadedFile(
@@ -319,18 +412,114 @@ export function SourcePane() {
     );
   };
 
-  const handleFile = async (file: File) => {
-    const ext = file.name.split('.').pop()?.toLowerCase() as SupportedFileExt | undefined;
-    if (!ext || !SUPPORTED_EXTS.has(ext)) {
-      setFileDialog({ type: 'unsupported' });
-      return;
+  const applyDocxFiles = async (files: File[]) => {
+    const loaded: Array<{ name: string; size: number; buffer: ArrayBuffer }> = [];
+    for (const file of files) {
+      const buffer = await file.arrayBuffer();
+      loaded.push({ name: file.name, size: file.size, buffer });
     }
-    if (sourceText) {
-      setFileDialog({ type: 'replace', file, ext });
-      return;
+    if (loaded.length > 0) {
+      const addedIds = addDocxFiles(loaded);
+      if (addedIds[0]) {
+        setActiveDocxId(addedIds[0]);
+      }
     }
-    await applyFile(file, ext);
   };
+
+  const handleFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    const validDocx: File[] = [];
+    const validOther: Array<{ file: File; ext: SupportedFileExt }> = [];
+    const legacyDocNames: string[] = [];
+    const oversizedNames: string[] = [];
+    const unsupportedNames: string[] = [];
+
+    for (const file of files) {
+      const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+      if (file.size > MAX_FILE_BYTES) {
+        oversizedNames.push(file.name);
+        continue;
+      }
+      if (ext === 'doc') {
+        legacyDocNames.push(file.name);
+        continue;
+      }
+      if (!SUPPORTED_EXTS.has(ext as SupportedFileExt)) {
+        unsupportedNames.push(file.name);
+        continue;
+      }
+      if (ext === 'docx') {
+        validDocx.push(file);
+      } else {
+        validOther.push({ file, ext: ext as SupportedFileExt });
+      }
+    }
+
+    const warnings: string[] = [];
+    if (legacyDocNames.length > 0) {
+      warnings.push(
+        locale === 'zh'
+          ? `旧版 .doc 暂不支持，请先另存为 .docx：${legacyDocNames.join('、')}`
+          : `Legacy .doc not supported (please save as .docx): ${legacyDocNames.join(', ')}`,
+      );
+    }
+    if (oversizedNames.length > 0) {
+      warnings.push(
+        locale === 'zh'
+          ? `单文件超过 30 MB 上限已跳过：${oversizedNames.join('、')}`
+          : `Skipped files over 30 MB: ${oversizedNames.join(', ')}`,
+      );
+    }
+    if (unsupportedNames.length > 0) {
+      warnings.push(
+        locale === 'zh'
+          ? `不支持的格式已跳过：${unsupportedNames.join('、')}`
+          : `Skipped unsupported files: ${unsupportedNames.join(', ')}`,
+      );
+    }
+
+    if (validDocx.length === 0 && validOther.length === 0) {
+      setFileDialog({
+        type: 'unsupported',
+        detail: warnings.join('；'),
+      });
+      return;
+    }
+
+    if (warnings.length > 0) {
+      showNotice(warnings.join('；'));
+    }
+
+    // Prefer .docx batch when any .docx is imported
+    if (validDocx.length > 0) {
+      if (inputMode === 'docx_batch') {
+        // Append seamlessly to existing batch
+        await applyDocxFiles(validDocx);
+        return;
+      }
+      if (sourceText || loadedFile) {
+        setFileDialog({ type: 'replace_with_docx', files: validDocx });
+        return;
+      }
+      await applyDocxFiles(validDocx);
+      return;
+    }
+
+    // Non-.docx single file
+    const first = validOther[0];
+    if (sourceText || loadedFile || docxBatch.length > 0) {
+      setFileDialog({ type: 'replace_single', file: first.file, ext: first.ext });
+      return;
+    }
+    await applySingleFile(first.file, first.ext);
+  };
+
+  const activeCharCount =
+    inputMode === 'docx_batch'
+      ? activeDocx?.parsed?.extractedText.length ?? 0
+      : sourceText.length;
 
   return (
     <section className="flex min-h-0 flex-col border-b border-border bg-card lg:border-r lg:border-b-0">
@@ -339,11 +528,22 @@ export function SourcePane() {
           <input
             ref={fileInputRef}
             type="file"
+            multiple
             accept=".txt,.md,.csv,.docx,.xlsx"
             className="hidden"
             onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleFile(file);
+              if (e.target.files?.length) void handleFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={docxAppendInputRef}
+            type="file"
+            multiple
+            accept=".docx"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) void handleFiles(e.target.files);
               e.target.value = '';
             }}
           />
@@ -360,7 +560,13 @@ export function SourcePane() {
             type="button"
             variant="outline"
             size="xs"
-            onClick={() => setSourceText(locale === 'zh' ? DEMO_TEXT_ZH : DEMO_TEXT_EN, true)}
+            onClick={() => {
+              if (inputMode === 'docx_batch' && docxBatch.length > 0) {
+                setFileDialog({ type: 'replace_with_demo' });
+              } else {
+                setSourceText(locale === 'zh' ? DEMO_TEXT_ZH : DEMO_TEXT_EN, true);
+              }
+            }}
           >
             <Sparkles className="h-3.5 w-3.5 text-primary" />
             {t.fillDemo}
@@ -369,7 +575,7 @@ export function SourcePane() {
             type="button"
             variant="ghost"
             size="xs"
-            disabled={!sourceText && !loadedFile}
+            disabled={!sourceText && !loadedFile && docxBatch.length === 0}
             onClick={clearWorkbench}
           >
             <Eraser className="h-3.5 w-3.5" />
@@ -378,11 +584,88 @@ export function SourcePane() {
         </div>
 
         <span className="text-[13px] text-muted-foreground tabular-nums">
-          {sourceText.length.toLocaleString()} {locale === 'zh' ? '字' : 'chars'}
+          {activeCharCount.toLocaleString()} {locale === 'zh' ? '字' : 'chars'}
         </span>
       </div>
 
-      {loadedFile && (
+      {/* Multi-document .docx batch tab bar */}
+      {inputMode === 'docx_batch' && docxBatch.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto border-b border-border bg-muted/40 px-3 py-1.5">
+          {docxBatch.map((doc) => {
+            const isActive = doc.id === activeDocx?.id;
+            const enabledCount = doc.spans.filter((s) => s.enabled).length;
+            return (
+              <div
+                key={doc.id}
+                onClick={() => setActiveDocxId(doc.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setActiveDocxId(doc.id);
+                  }
+                }}
+                className={cn(
+                  'group flex max-w-[220px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[13px] transition-colors',
+                  isActive
+                    ? 'border-primary/40 bg-card font-medium text-foreground shadow-2xs'
+                    : 'border-transparent bg-transparent text-muted-foreground hover:bg-card/70 hover:text-foreground',
+                )}
+              >
+                {doc.status === 'parsing' || doc.status === 'detecting' ? (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+                ) : doc.status === 'error' ? (
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
+                ) : (
+                  <FileText className="h-3.5 w-3.5 shrink-0 text-primary/80" />
+                )}
+                <span className="truncate" title={doc.name}>
+                  {doc.name}
+                </span>
+                {doc.status === 'ready' && (
+                  <span
+                    className={cn(
+                      'shrink-0 rounded px-1.5 py-0 font-mono text-[13px] tabular-nums',
+                      isActive
+                        ? 'bg-accent text-accent-foreground'
+                        : 'bg-muted text-muted-foreground',
+                    )}
+                  >
+                    {enabledCount}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeDocxFile(doc.id);
+                  }}
+                  title={locale === 'zh' ? '移除此文档' : 'Remove document'}
+                  aria-label={locale === 'zh' ? '移除此文档' : 'Remove document'}
+                  className="ml-0.5 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground opacity-65 hover:bg-destructive-subtle hover:text-destructive hover:opacity-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => docxAppendInputRef.current?.click()}
+            className="shrink-0 text-primary hover:bg-accent hover:text-accent-foreground"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {locale === 'zh' ? '追加 Word' : 'Add .docx'}
+          </Button>
+        </div>
+      )}
+
+      {/* Non-docx single file header */}
+      {inputMode === 'file' && loadedFile && (
         <div className="flex items-center justify-between border-b border-border bg-accent/60 px-4 py-1.5 text-[13px] text-accent-foreground">
           <span className="truncate font-medium">
             {loadedFile.name} ·{' '}
@@ -401,7 +684,23 @@ export function SourcePane() {
         </div>
       )}
 
+      {/* Non-blocking import warning strip */}
+      {importNotice && (
+        <div className="flex items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-4 py-1.5 text-[13px] text-warning">
+          <span className="truncate">{importNotice}</span>
+          <button
+            type="button"
+            onClick={() => setImportNotice(null)}
+            className="shrink-0 cursor-pointer opacity-75 hover:opacity-100"
+            aria-label="Dismiss"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       <div
+        ref={scrollContainerRef}
         onScroll={() => setSelection(null)}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes('Files')) {
@@ -413,11 +712,13 @@ export function SourcePane() {
         onDrop={(e) => {
           e.preventDefault();
           setIsDragOver(false);
-          const file = e.dataTransfer.files?.[0];
-          if (file) void handleFile(file);
+          if (e.dataTransfer.files?.length) {
+            void handleFiles(e.dataTransfer.files);
+          }
         }}
         className={cn(
-          'min-h-0 flex-1 overflow-auto p-4 transition-colors duration-150',
+          'min-h-0 flex-1 overflow-auto transition-colors duration-150',
+          inputMode === 'docx_batch' ? 'bg-muted/25 p-3' : 'p-4',
           isDragOver && 'bg-accent/30 ring-2 ring-primary/40 ring-inset',
         )}
       >
@@ -444,9 +745,24 @@ export function SourcePane() {
                 captureTextareaSelection();
               }
             }}
-            onScroll={() => setSelection(null)}
+            onScroll={(e) => {
+              setSelection(null);
+              if (isScrollSyncLockedFor('left')) return;
+              const el = e.currentTarget;
+              const maxScroll = el.scrollHeight - el.clientHeight;
+              if (maxScroll > 0) {
+                emitScrollSync({ type: 'ratio', from: 'left', ratio: el.scrollTop / maxScroll });
+              }
+            }}
             placeholder={t.textareaPlaceholder}
             className="h-full w-full resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
+          />
+        ) : inputMode === 'docx_batch' && activeDocx ? (
+          <DocxSourceViewer
+            item={activeDocx}
+            locale={locale}
+            scrollContainerRef={scrollContainerRef}
+            onTextSelected={handleDocxTextSelected}
           />
         ) : (
           <div
@@ -517,7 +833,7 @@ export function SourcePane() {
                 checked={applyAll}
                 onCheckedChange={(checked) => setApplyAll(checked === true)}
               />
-              <span>{locale === 'zh' ? '全文同词' : 'All occurrences'}</span>
+              <span>{locale === 'zh' ? '当前文档全文同词' : 'All in document'}</span>
             </label>
             <Button type="button" size="xs" onClick={handleConfirmMark}>
               {locale === 'zh' ? '标记脱敏' : 'Redact'}
@@ -528,9 +844,13 @@ export function SourcePane() {
 
       {/* Subtle bottom hint strip */}
       <div className="border-t border-border bg-muted/40 px-4 py-2 text-[13px] text-muted-foreground">
-        {locale === 'zh'
-          ? '提示：划选上方任意漏检词句，在旁边浮窗中一键标记脱敏'
-          : 'Tip: Select any missed text above to redact it from the inline popover'}
+        {inputMode === 'docx_batch'
+          ? locale === 'zh'
+            ? '提示：支持继续拖入多个 .docx 追加到批次；划选左侧任意文字可一键补充脱敏标记'
+            : 'Tip: Drop more .docx files to append to this batch; select any text above to redact'
+          : locale === 'zh'
+            ? '提示：支持拖入单个或多个 .docx；划选上方任意漏检词句可一键标记脱敏'
+            : 'Tip: Drop one or more .docx files; select any missed text above to redact'}
       </div>
 
       <ConfirmDialog
@@ -548,14 +868,23 @@ export function SourcePane() {
         }
         description={
           fileDialog?.type === 'unsupported'
-            ? locale === 'zh'
-              ? '首版支持 .txt / .md / .csv / .docx / .xlsx，其他格式请转换或复制文字后粘贴。'
-              : 'Supported formats: .txt / .md / .csv / .docx / .xlsx.'
-            : fileDialog?.type === 'replace'
+            ? fileDialog.detail ||
+              (locale === 'zh'
+                ? '首版支持 .txt / .md / .csv / .docx / .xlsx，旧版 .doc 请先另存为 .docx。'
+                : 'Supported formats: .txt / .md / .csv / .docx / .xlsx. Save legacy .doc as .docx first.')
+            : fileDialog?.type === 'replace_single'
               ? locale === 'zh'
                 ? `导入「${fileDialog.file.name}」将替换当前工作台中的内容。`
                 : `Importing "${fileDialog.file.name}" will replace the current workbench content.`
-              : ''
+              : fileDialog?.type === 'replace_with_docx'
+                ? locale === 'zh'
+                  ? `导入 ${fileDialog.files.length} 份 Word 文档将替换当前工作台中的内容。`
+                  : `Importing ${fileDialog.files.length} Word document(s) will replace the current workbench content.`
+                : fileDialog?.type === 'replace_with_demo'
+                  ? locale === 'zh'
+                    ? '填入示例文本将清空当前已导入的 Word 文档批次。'
+                    : 'Loading sample text will clear the current Word document batch.'
+                  : ''
         }
         cancelLabel={locale === 'zh' ? '取消' : 'Cancel'}
         confirmLabel={
@@ -569,10 +898,17 @@ export function SourcePane() {
         }
         onCancel={() => setFileDialog(null)}
         onConfirm={() => {
-          if (fileDialog?.type === 'replace') {
+          if (fileDialog?.type === 'replace_single') {
             const { file, ext } = fileDialog;
             setFileDialog(null);
-            void applyFile(file, ext);
+            void applySingleFile(file, ext);
+          } else if (fileDialog?.type === 'replace_with_docx') {
+            const { files } = fileDialog;
+            setFileDialog(null);
+            void applyDocxFiles(files);
+          } else if (fileDialog?.type === 'replace_with_demo') {
+            setFileDialog(null);
+            setSourceText(locale === 'zh' ? DEMO_TEXT_ZH : DEMO_TEXT_EN, true);
           } else {
             setFileDialog(null);
           }

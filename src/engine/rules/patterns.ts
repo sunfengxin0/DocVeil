@@ -18,16 +18,6 @@ export const CN_ETHNICITIES: string[] = [
   '京族', '塔塔尔族', '独龙族', '鄂伦春族', '赫哲族', '门巴族', '珞巴族', '基诺族',
 ];
 
-const CN_ORG_GENERIC_STOPWORDS = new Set([
-  '本公司', '贵公司', '该公司', '我公司', '你公司', '某公司', '母公司', '子公司',
-  '分公司', '总公司', '关联公司', '项目公司', '合资公司', '目标公司', '上市公司',
-  '科技公司', '有限公司', '股份有限公司', '有限责任公司', '集团公司', '保险公司',
-  '证券公司', '基金公司', '物业公司', '物流公司', '快递公司', '航空公司', '广告公司',
-  '咨询公司', '律所', '事务所', '研究院', '研究所', '设计院', '委员会', '人民政府',
-]);
-
-const CN_ORG_LEADING_TRIM =
-  /^(?:(?:我是|你是|他是|她是|我们是|我在|他在|她在|任职于|就职于|毕业于|隶属于|属于|来自|位于|关于|委托|代表|联系|合作方|受托方|委托方|承租方|出租方|供应方|采购方|主办方|承办方|发包方|承包方|签署方|甲方|乙方|丙方|丁方|卖方|买方|客户|单位|机构|企业|公司|原告|被告|收件人|发件人|与|和|及|向|由|为|于|在|对|给|被|把|将|从|自|到|的|是)[:：\s]*)+/;
 
 export interface RegexRuleSpec {
   category: EntityCategory;
@@ -46,28 +36,7 @@ export interface RegexRuleSpec {
 const CN_PROVINCES = '京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼';
 
 export const REGEX_RULES: RegexRuleSpec[] = [
-  // ── Group A (Rule-assisted fallback for Organization & Street Address) ─────
-  {
-    category: 'organization',
-    source: 'rule',
-    pattern:
-      /[\u4e00-\u9fffA-Za-z0-9·（）()]{2,26}(?:有限责任公司|股份有限公司|集团有限公司|科技有限公司|置地有限公司|投资有限公司|网络有限公司|信息技术有限公司|咨询有限公司|工程有限公司|建设有限公司|控股有限公司|有限公司|集团公司|集团|公司|银行|证券|基金|医院|法院|检察院|公安局|人民政府|委员会|研究院|研究所|设计院|律师事务所|会计师事务所|事务所|大学|学院)/g,
-    trimMatch: (val) => {
-      const m = val.match(CN_ORG_LEADING_TRIM);
-      return { trimLeft: m ? m[0].length : 0, trimRight: 0 };
-    },
-    validator: (val) => {
-      if (val.length < 3 || val.length > 32) return false;
-      if (CN_ORG_GENERIC_STOPWORDS.has(val)) return false;
-      return true;
-    },
-  },
-  {
-    category: 'organization',
-    source: 'rule',
-    pattern:
-      /\b[A-Z][A-Za-z0-9&.'-]*(?:\s+[A-Z][A-Za-z0-9&.'-]*){0,5}\s+(?:Inc\.?|LLC|Ltd\.?|Limited|Corp\.?|Corporation|Co\.?,?\s*Ltd\.?|GmbH|PLC|LLP|Group|Holdings)\b/g,
-  },
+  // ── Group A (Rule-assisted fallback for Street Address; Organization is NER-only) ─
   {
     category: 'address',
     source: 'rule',

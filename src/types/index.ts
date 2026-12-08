@@ -58,6 +58,8 @@ export interface RedactionSpan {
     row?: number;
     col?: number;
     paragraphIndex?: number;
+    blockIndex?: number;
+    segmentId?: string;
   };
 }
 
@@ -82,7 +84,7 @@ export interface RuleDefinition {
   enDesc: string;
 }
 
-export type InputMode = 'text' | 'file';
+export type InputMode = 'text' | 'file' | 'docx_batch';
 
 export type SupportedFileExt = 'txt' | 'md' | 'csv' | 'docx' | 'xlsx';
 
@@ -94,6 +96,121 @@ export interface LoadedFileMeta {
   charCount: number;
   sheetNames?: string[];
   truncatedRowsWarning?: boolean;
+}
+
+export type DocxSectionType =
+  | 'body'
+  | 'header'
+  | 'footer'
+  | 'comment'
+  | 'footnote'
+  | 'endnote';
+
+export interface DocxRunStyle {
+  start: number;
+  end: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  color?: string;
+}
+
+export interface DocxParagraphStyle {
+  headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  align?: 'left' | 'center' | 'right' | 'justify';
+  isListItem?: boolean;
+  listOrdered?: boolean;
+  listLevel?: number;
+  isTextbox?: boolean;
+}
+
+export interface DocxTextSegment {
+  id: string;
+  partPath: string;
+  section: DocxSectionType;
+  pIndexInPart: number;
+  blockIndex?: number;
+  text: string;
+  start: number;
+  end: number;
+  style: DocxParagraphStyle;
+  runs: DocxRunStyle[];
+}
+
+export interface DocxTableCell {
+  colSpan: number;
+  rowSpan: number;
+  isHeader?: boolean;
+  segmentIds: string[];
+}
+
+export interface DocxTableRow {
+  cells: DocxTableCell[];
+}
+
+export type DocxBodyBlock =
+  | { type: 'paragraph'; blockIndex: number; segmentId: string }
+  | { type: 'table'; blockIndex: number; rows: DocxTableRow[] };
+
+export interface DocxParsedDocument {
+  extractedText: string;
+  paragraphCount: number;
+  hasImages: boolean;
+  segments: DocxTextSegment[];
+  bodyBlocks: DocxBodyBlock[];
+  headerSegmentIds: string[];
+  footerSegmentIds: string[];
+  commentSegmentIds: string[];
+  footnoteSegmentIds: string[];
+  endnoteSegmentIds: string[];
+}
+
+export interface ManualMark {
+  id: string;
+  text: string;
+  category: EntityCategory;
+  applyAll: boolean;
+  start?: number;
+  end?: number;
+  blockIndex?: number;
+  occurrenceInBlock?: number;
+  contextBefore?: string;
+  contextAfter?: string;
+  sectionHint?: DocxSectionType;
+}
+
+export interface DocxBatchItem {
+  id: string;
+  name: string;
+  size: number;
+  buffer: ArrayBuffer;
+  status: 'parsing' | 'detecting' | 'ready' | 'error';
+  errorMessage?: string;
+  parsed: DocxParsedDocument | null;
+  spans: RedactionSpan[];
+  manualMarks: ManualMark[];
+  disabledOccurrences: Record<string, boolean>;
+}
+
+export type RestoreMode = 'text' | 'docx_batch';
+
+export type RestoreSourceLayer = 'override' | 'imported_glossary' | 'mapping_vault';
+
+export interface ImportedGlossary {
+  fileName: string;
+  entries: MappingEntry[];
+  importedAt: number;
+}
+
+export interface RestoreDocxItem {
+  id: string;
+  name: string;
+  size: number;
+  buffer: ArrayBuffer;
+  status: 'parsing' | 'ready' | 'error';
+  errorMessage?: string;
+  parsed: DocxParsedDocument | null;
 }
 
 export type ModelLoadStatus =

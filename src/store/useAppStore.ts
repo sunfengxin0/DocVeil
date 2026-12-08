@@ -2,22 +2,17 @@ import { create } from 'zustand';
 import { projectSpansAcrossEdit } from '@/engine/merger';
 import type {
   ActiveView,
+  DocxBatchItem,
   EntityCategory,
   InputMode,
   LoadedFileMeta,
   Locale,
+  ManualMark,
   ModelLoadStatus,
   RedactionSpan,
 } from '@/types';
 
-export interface ManualMark {
-  id: string;
-  text: string;
-  category: EntityCategory;
-  applyAll: boolean;
-  start?: number;
-  end?: number;
-}
+export type { ManualMark };
 
 interface AppState {
   activeView: ActiveView;
@@ -36,9 +31,14 @@ interface AppState {
   manualMarks: ManualMark[];
   /** Preserves per-occurrence keep/redact overrides across text edits: `${original}::${occIdx}` */
   disabledOccurrences: Record<string, boolean>;
-  /** Preserves custom placeholder renames per normalizedKey */
+  /** Preserves custom placeholder renames per normalizedKey (shared across text & docx batch) */
   customPlaceholders: Record<string, string>;
   focusedSpanId: string | null;
+
+  // Multi-document .docx batch state
+  docxBatch: DocxBatchItem[];
+  activeDocxId: string | null;
+  includeExportGlossary: boolean;
 
   setActiveView: (view: ActiveView) => void;
   toggleLocale: () => void;
@@ -49,6 +49,12 @@ interface AppState {
 
   setSourceText: (text: string, isDemo?: boolean) => void;
   setLoadedFile: (file: LoadedFileMeta | null, extractedText?: string) => void;
+  addDocxFiles: (files: Array<{ name: string; size: number; buffer: ArrayBuffer }>) => string[];
+  updateDocxItem: (id: string, patch: Partial<DocxBatchItem>) => void;
+  setActiveDocxId: (id: string) => void;
+  removeDocxFile: (id: string) => void;
+  setIncludeExportGlossary: (include: boolean) => void;
+
   setSpans: (spans: RedactionSpan[]) => void;
   addManualMark: (mark: Omit<ManualMark, 'id'>) => void;
   toggleSpanEnabled: (spanId: string) => void;
@@ -66,6 +72,32 @@ const detectInitialLocale = (): Locale => {
   return 'en';
 };
 
+export function selectActiveDocx(
+  state: Pick<AppState, 'inputMode' | 'docxBatch' | 'activeDocxId'>,
+): DocxBatchItem | null {
+  if (state.inputMode !== 'docx_batch') return null;
+  return state.docxBatch.find((item) => item.id === state.activeDocxId) ?? state.docxBatch[0] ?? null;
+}
+
+function updateActiveDocumentSpans(
+  state: AppState,
+  transform: (
+    spans: RedactionSpan[],
+    disabledOccurrences: Record<string, boolean>,
+  ) => { spans: RedactionSpan[]; disabledOccurrences: Record<string, boolean> },
+): Partial<AppState> {
+  if (state.inputMode === 'docx_batch' && state.activeDocxId) {
+    return {
+      docxBatch: state.docxBatch.map((item) => {
+        if (item.id !== state.activeDocxId) return item;
+        const next = transform(item.spans, item.disabledOccurrences);
+        return { ...item, ...next };
+      }),
+    };
+  }
+  return transform(state.spans, state.disabledOccurrences);
+}
+
 export function getOccurrenceKey(spans: RedactionSpan[], target: RedactionSpan): string {
   let idx = 0;
   for (const s of spans) {
@@ -73,6 +105,18 @@ export function getOccurrenceKey(spans: RedactionSpan[], target: RedactionSpan):
     if (s.original === target.original) idx += 1;
   }
   return `${target.original}::${idx}`;
+}
+
+function deduplicateDocxName(name: string, existingNames: Set<string>): string {
+  if (!existingNames.has(name)) return name;
+  const dotIdx = name.lastIndexOf('.');
+  const base = dotIdx > 0 ? name.slice(0, dotIdx) : name;
+  const ext = dotIdx > 0 ? name.slice(dotIdx) : '';
+  let n = 2;
+  while (existingNames.has(`${base} (${n})${ext}`)) {
+    n += 1;
+  }
+  return `${base} (${n})${ext}`;
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -92,6 +136,10 @@ export const useAppStore = create<AppState>((set) => ({
   disabledOccurrences: {},
   customPlaceholders: {},
   focusedSpanId: null,
+
+  docxBatch: [],
+  activeDocxId: null,
+  includeExportGlossary: true,
 
   setActiveView: (activeView) => set({ activeView }),
   toggleLocale: () => set((s) => ({ locale: s.locale === 'zh' ? 'en' : 'zh' })),
@@ -114,6 +162,8 @@ export const useAppStore = create<AppState>((set) => ({
         sourceText,
         isDemoContent: isDemo,
         loadedFile: null,
+        docxBatch: [],
+        activeDocxId: null,
         spans: nextSpans,
         focusedSpanId: null,
       };
@@ -123,61 +173,159 @@ export const useAppStore = create<AppState>((set) => ({
     set({
       inputMode: loadedFile ? 'file' : 'text',
       loadedFile,
+      docxBatch: [],
+      activeDocxId: null,
       sourceText: extractedText,
       isDemoContent: false,
       manualMarks: [],
       disabledOccurrences: {},
       customPlaceholders: {},
+      focusedSpanId: null,
     }),
+
+  addDocxFiles: (files) => {
+    const addedIds: string[] = [];
+    set((state) => {
+      const baseBatch = state.inputMode === 'docx_batch' ? state.docxBatch : [];
+      const existingNames = new Set(baseBatch.map((item) => item.name));
+      const newItems: DocxBatchItem[] = files.map((file) => {
+        const id = crypto.randomUUID();
+        addedIds.push(id);
+        const uniqueName = deduplicateDocxName(file.name, existingNames);
+        existingNames.add(uniqueName);
+        return {
+          id,
+          name: uniqueName,
+          size: file.size,
+          buffer: file.buffer,
+          status: 'parsing',
+          parsed: null,
+          spans: [],
+          manualMarks: [],
+          disabledOccurrences: {},
+        };
+      });
+
+      const nextBatch = [...baseBatch, ...newItems];
+      const nextActiveId =
+        state.inputMode === 'docx_batch' && state.activeDocxId
+          ? state.activeDocxId
+          : (newItems[0]?.id ?? null);
+
+      return {
+        inputMode: 'docx_batch',
+        sourceText: '',
+        isDemoContent: false,
+        loadedFile: null,
+        spans: [],
+        manualMarks: [],
+        disabledOccurrences: {},
+        docxBatch: nextBatch,
+        activeDocxId: nextActiveId,
+        focusedSpanId: null,
+      };
+    });
+    return addedIds;
+  },
+
+  updateDocxItem: (id, patch) =>
+    set((state) => ({
+      docxBatch: state.docxBatch.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    })),
+
+  setActiveDocxId: (activeDocxId) => set({ activeDocxId, focusedSpanId: null }),
+
+  removeDocxFile: (id) =>
+    set((state) => {
+      const idx = state.docxBatch.findIndex((item) => item.id === id);
+      if (idx === -1) return state;
+      const nextBatch = state.docxBatch.filter((item) => item.id !== id);
+      if (nextBatch.length === 0) {
+        return {
+          inputMode: 'text',
+          docxBatch: [],
+          activeDocxId: null,
+          focusedSpanId: null,
+        };
+      }
+      const nextActiveId =
+        state.activeDocxId === id
+          ? (nextBatch[Math.min(idx, nextBatch.length - 1)]?.id ?? nextBatch[0].id)
+          : state.activeDocxId;
+      return {
+        docxBatch: nextBatch,
+        activeDocxId: nextActiveId,
+        focusedSpanId: null,
+      };
+    }),
+
+  setIncludeExportGlossary: (includeExportGlossary) => set({ includeExportGlossary }),
 
   setSpans: (spans) => set({ spans }),
 
   addManualMark: (mark) =>
-    set((s) => ({
-      manualMarks: [...s.manualMarks, { ...mark, id: crypto.randomUUID() }],
-    })),
-
-  toggleSpanEnabled: (spanId) =>
     set((s) => {
-      const target = s.spans.find((sp) => sp.id === spanId);
-      if (!target) return s;
-      const nextEnabled = !target.enabled;
-      const occKey = getOccurrenceKey(s.spans, target);
-      const nextDisabled = { ...s.disabledOccurrences };
-      if (nextEnabled) delete nextDisabled[occKey];
-      else nextDisabled[occKey] = true;
-
+      const entry: ManualMark = { ...mark, id: crypto.randomUUID() };
+      if (s.inputMode === 'docx_batch' && s.activeDocxId) {
+        return {
+          docxBatch: s.docxBatch.map((item) =>
+            item.id === s.activeDocxId
+              ? { ...item, manualMarks: [...item.manualMarks, entry] }
+              : item,
+          ),
+        };
+      }
       return {
-        disabledOccurrences: nextDisabled,
-        spans: s.spans.map((sp) => (sp.id === spanId ? { ...sp, enabled: nextEnabled } : sp)),
+        manualMarks: [...s.manualMarks, entry],
       };
     }),
 
-  setAllSameTermEnabled: (normalizedKey, enabled) =>
-    set((s) => {
-      const nextDisabled = { ...s.disabledOccurrences };
-      const nextSpans = s.spans.map((sp) => {
-        if (sp.normalizedKey !== normalizedKey) return sp;
-        const occKey = getOccurrenceKey(s.spans, sp);
-        if (enabled) delete nextDisabled[occKey];
+  toggleSpanEnabled: (spanId) =>
+    set((s) =>
+      updateActiveDocumentSpans(s, (spans, disabledOccurrences) => {
+        const target = spans.find((sp) => sp.id === spanId);
+        if (!target) return { spans, disabledOccurrences };
+        const nextEnabled = !target.enabled;
+        const occKey = getOccurrenceKey(spans, target);
+        const nextDisabled = { ...disabledOccurrences };
+        if (nextEnabled) delete nextDisabled[occKey];
         else nextDisabled[occKey] = true;
-        return { ...sp, enabled };
-      });
-      return { disabledOccurrences: nextDisabled, spans: nextSpans };
-    }),
+        return {
+          disabledOccurrences: nextDisabled,
+          spans: spans.map((sp) => (sp.id === spanId ? { ...sp, enabled: nextEnabled } : sp)),
+        };
+      }),
+    ),
+
+  setAllSameTermEnabled: (normalizedKey, enabled) =>
+    set((s) =>
+      updateActiveDocumentSpans(s, (spans, disabledOccurrences) => {
+        const nextDisabled = { ...disabledOccurrences };
+        const nextSpans = spans.map((sp) => {
+          if (sp.normalizedKey !== normalizedKey) return sp;
+          const occKey = getOccurrenceKey(spans, sp);
+          if (enabled) delete nextDisabled[occKey];
+          else nextDisabled[occKey] = true;
+          return { ...sp, enabled };
+        });
+        return { disabledOccurrences: nextDisabled, spans: nextSpans };
+      }),
+    ),
 
   setCategoryEnabledForDoc: (category, enabled) =>
-    set((s) => {
-      const nextDisabled = { ...s.disabledOccurrences };
-      const nextSpans = s.spans.map((sp) => {
-        if (sp.category !== category) return sp;
-        const occKey = getOccurrenceKey(s.spans, sp);
-        if (enabled) delete nextDisabled[occKey];
-        else nextDisabled[occKey] = true;
-        return { ...sp, enabled };
-      });
-      return { disabledOccurrences: nextDisabled, spans: nextSpans };
-    }),
+    set((s) =>
+      updateActiveDocumentSpans(s, (spans, disabledOccurrences) => {
+        const nextDisabled = { ...disabledOccurrences };
+        const nextSpans = spans.map((sp) => {
+          if (sp.category !== category) return sp;
+          const occKey = getOccurrenceKey(spans, sp);
+          if (enabled) delete nextDisabled[occKey];
+          else nextDisabled[occKey] = true;
+          return { ...sp, enabled };
+        });
+        return { disabledOccurrences: nextDisabled, spans: nextSpans };
+      }),
+    ),
 
   setCustomPlaceholder: (normalizedKey, placeholder) =>
     set((s) => ({
@@ -185,6 +333,12 @@ export const useAppStore = create<AppState>((set) => ({
       spans: s.spans.map((sp) =>
         sp.normalizedKey === normalizedKey ? { ...sp, placeholder } : sp,
       ),
+      docxBatch: s.docxBatch.map((item) => ({
+        ...item,
+        spans: item.spans.map((sp) =>
+          sp.normalizedKey === normalizedKey ? { ...sp, placeholder } : sp,
+        ),
+      })),
     })),
 
   setFocusedSpanId: (focusedSpanId) => set({ focusedSpanId }),
@@ -195,6 +349,8 @@ export const useAppStore = create<AppState>((set) => ({
       sourceText: '',
       isDemoContent: false,
       loadedFile: null,
+      docxBatch: [],
+      activeDocxId: null,
       spans: [],
       manualMarks: [],
       disabledOccurrences: {},
