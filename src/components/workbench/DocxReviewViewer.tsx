@@ -1,14 +1,7 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import { Image as ImageIcon, Loader2, AlertCircle } from 'lucide-react';
 import { RedactionPill } from '@/components/workbench/RedactionPill';
 import { mapSpansToSegments } from '@/engine/documents/docxProcessor';
-import {
-  emitScrollSync,
-  findCenterBlockIndex,
-  isScrollSyncLockedFor,
-  scrollElementToCenter,
-  subscribeScrollSync,
-} from '@/lib/scrollSync';
 import { cn } from '@/lib/utils';
 import type {
   DocxBatchItem,
@@ -23,13 +16,13 @@ interface DocxReviewViewerProps {
   item: DocxBatchItem;
   locale: Locale;
   selectedCategory: EntityCategory | 'all';
-  scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   onToggleSpan: (span: RedactionSpan) => void;
   onEditSpan: (span: RedactionSpan, anchorEl: HTMLElement) => void;
 }
 
 function renderStyledPlainText(
   text: string,
+  docOffset: number,
   baseStart: number,
   baseEnd: number,
   runs: DocxRunStyle[],
@@ -38,7 +31,14 @@ function renderStyledPlainText(
   if (baseEnd <= baseStart) return null;
   const relevantRuns = runs.filter((r) => r.end > baseStart && r.start < baseEnd);
   if (relevantRuns.length === 0) {
-    return text.slice(baseStart, baseEnd);
+    return (
+      <span
+        data-char-start={docOffset + baseStart}
+        data-char-end={docOffset + baseEnd}
+      >
+        {text.slice(baseStart, baseEnd)}
+      </span>
+    );
   }
 
   const nodes: React.ReactNode[] = [];
@@ -49,12 +49,22 @@ function renderStyledPlainText(
     const rStart = Math.max(baseStart, run.start);
     const rEnd = Math.min(baseEnd, run.end);
     if (rStart > cursor) {
-      nodes.push(<span key={`${keyPrefix}-p-${cursor}`}>{text.slice(cursor, rStart)}</span>);
+      nodes.push(
+        <span
+          key={`${keyPrefix}-p-${cursor}`}
+          data-char-start={docOffset + cursor}
+          data-char-end={docOffset + rStart}
+        >
+          {text.slice(cursor, rStart)}
+        </span>,
+      );
     }
     if (rEnd > rStart) {
       nodes.push(
         <span
           key={`${keyPrefix}-r-${rStart}-${i}`}
+          data-char-start={docOffset + rStart}
+          data-char-end={docOffset + rEnd}
           className={cn(
             run.bold && 'font-semibold',
             run.italic && 'italic',
@@ -71,7 +81,15 @@ function renderStyledPlainText(
   }
 
   if (cursor < baseEnd) {
-    nodes.push(<span key={`${keyPrefix}-tail-${cursor}`}>{text.slice(cursor, baseEnd)}</span>);
+    nodes.push(
+      <span
+        key={`${keyPrefix}-tail-${cursor}`}
+        data-char-start={docOffset + cursor}
+        data-char-end={docOffset + baseEnd}
+      >
+        {text.slice(cursor, baseEnd)}
+      </span>,
+    );
   }
   return nodes;
 }
@@ -97,12 +115,9 @@ export function DocxReviewViewer({
   item,
   locale,
   selectedCategory,
-  scrollContainerRef,
   onToggleSpan,
   onEditSpan,
 }: DocxReviewViewerProps) {
-  const rootRef = useRef<HTMLDivElement>(null);
-
   const segmentMap = useMemo(() => {
     const map = new Map<string, DocxTextSegment>();
     if (item.parsed) {
@@ -135,49 +150,6 @@ export function DocxReviewViewer({
     return map;
   }, [item.parsed, item.spans]);
 
-  // Bidirectional centered scroll sync: right scroll -> center corresponding left block
-  useEffect(() => {
-    const scrollEl = scrollContainerRef.current;
-    if (!scrollEl) return;
-
-    let rafId: number | null = null;
-    const handleScroll = () => {
-      if (isScrollSyncLockedFor('right')) return;
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        const container = rootRef.current;
-        if (!container) return;
-        const blocks = container.querySelectorAll('[data-block-index]');
-        if (blocks.length === 0) return;
-        const blockIndex = findCenterBlockIndex(scrollEl, blocks);
-        if (blockIndex !== null) {
-          emitScrollSync({ type: 'block', from: 'right', blockIndex });
-        }
-      });
-    };
-
-    scrollEl.addEventListener('scroll', handleScroll, { passive: true });
-    return () => {
-      scrollEl.removeEventListener('scroll', handleScroll);
-      if (rafId !== null) cancelAnimationFrame(rafId);
-    };
-  }, [scrollContainerRef, item.id]);
-
-  // Listen to left-pane scroll -> center matching block on right
-  useEffect(() => {
-    return subscribeScrollSync((event) => {
-      if (event.type !== 'block' || event.from !== 'left') return;
-      const scrollEl = scrollContainerRef.current;
-      const container = rootRef.current;
-      if (!scrollEl || !container) return;
-
-      const target = container.querySelector(`[data-block-index="${event.blockIndex}"]`);
-      if (!target) return;
-      scrollElementToCenter(scrollEl, target, 'auto');
-    });
-  }, [scrollContainerRef]);
-
   const renderSegmentInline = (seg: DocxTextSegment) => {
     const segSpans = spansBySegment.get(seg.id) ?? [];
     if (!seg.text) {
@@ -185,7 +157,7 @@ export function DocxReviewViewer({
     }
 
     if (segSpans.length === 0) {
-      return renderStyledPlainText(seg.text, 0, seg.text.length, seg.runs, seg.id);
+      return renderStyledPlainText(seg.text, seg.start, 0, seg.text.length, seg.runs, seg.id);
     }
 
     const nodes: React.ReactNode[] = [];
@@ -199,7 +171,14 @@ export function DocxReviewViewer({
       if (relStart > localCursor) {
         nodes.push(
           <span key={`${seg.id}-t-${localCursor}`}>
-            {renderStyledPlainText(seg.text, localCursor, relStart, seg.runs, `${seg.id}-${localCursor}`)}
+            {renderStyledPlainText(
+              seg.text,
+              seg.start,
+              localCursor,
+              relStart,
+              seg.runs,
+              `${seg.id}-${localCursor}`,
+            )}
           </span>,
         );
       }
@@ -210,15 +189,7 @@ export function DocxReviewViewer({
           span={sp}
           locale={locale}
           dimmed={selectedCategory !== 'all' && sp.category !== selectedCategory}
-          onToggle={(target) => {
-            onToggleSpan(target);
-            if (seg.blockIndex !== undefined) {
-              emitScrollSync(
-                { type: 'block', from: 'right', blockIndex: seg.blockIndex, highlight: true },
-                450,
-              );
-            }
-          }}
+          onToggle={onToggleSpan}
           onEdit={onEditSpan}
         />,
       );
@@ -229,7 +200,14 @@ export function DocxReviewViewer({
     if (localCursor < seg.text.length) {
       nodes.push(
         <span key={`${seg.id}-end`}>
-          {renderStyledPlainText(seg.text, localCursor, seg.text.length, seg.runs, `${seg.id}-end`)}
+          {renderStyledPlainText(
+            seg.text,
+            seg.start,
+            localCursor,
+            seg.text.length,
+            seg.runs,
+            `${seg.id}-end`,
+          )}
         </span>,
       );
     }
@@ -241,14 +219,18 @@ export function DocxReviewViewer({
     if (segIds.length === 0) return null;
     return (
       <div className="rounded-lg border border-border bg-muted/35 px-4 py-3">
-        <div className="mb-1.5 text-[13px] font-semibold tracking-wide text-muted-foreground uppercase">
+        <div className="mb-1.5 text-[13px] font-semibold tracking-wide text-muted-foreground uppercase select-none">
           {title}
         </div>
         <div className="space-y-1 text-[13px] leading-6 text-foreground">
           {segIds.map((id) => {
             const seg = segmentMap.get(id);
             if (!seg) return null;
-            return <div key={id}>{renderSegmentInline(seg)}</div>;
+            return (
+              <div key={id} data-segment-id={seg.id}>
+                {renderSegmentInline(seg)}
+              </div>
+            );
           })}
         </div>
       </div>
@@ -279,13 +261,13 @@ export function DocxReviewViewer({
   const { parsed } = item;
 
   return (
-    <div ref={rootRef} className="mx-auto max-w-3xl space-y-4 pb-8">
+    <div className="mx-auto max-w-4xl space-y-4 pb-8">
       {parsed.hasImages && (
-        <div className="flex items-center gap-2 rounded-lg border border-warning-border bg-warning-subtle px-3 py-2 text-[13px] text-warning">
+        <div className="flex items-center gap-2 rounded-lg border border-warning-border bg-warning-subtle px-3 py-2 text-[13px] text-warning select-none">
           <ImageIcon className="h-4 w-4 shrink-0" />
           <span>
             {locale === 'zh'
-              ? '文档含图片，图片内文字未自动脱敏，请在导出前人工核对。'
+              ? '文档含图片，图片内文字未自动脱敏，请在导出前切换「成稿排版预览」核对图片内容。'
               : 'This document contains images; text inside images is not automatically redacted.'}
           </span>
         </div>
@@ -317,7 +299,7 @@ export function DocxReviewViewer({
               return (
                 <div
                   key={`blk-p-${block.blockIndex}-${seg.id}-${idx}`}
-                  data-block-index={block.blockIndex}
+                  data-segment-id={seg.id}
                   className={getParagraphClassName(seg)}
                   style={listIndent > 0 ? { marginLeft: `${listIndent}px` } : undefined}
                 >
@@ -335,7 +317,6 @@ export function DocxReviewViewer({
             return (
               <div
                 key={`blk-t-${block.blockIndex}-${idx}`}
-                data-block-index={block.blockIndex}
                 className="my-3 overflow-x-auto rounded-md border border-border"
               >
                 <table className="w-full border-collapse text-left text-[13px]">
@@ -362,7 +343,11 @@ export function DocxReviewViewer({
                                     const seg = segmentMap.get(segId);
                                     if (!seg) return null;
                                     return (
-                                      <div key={segId} className="leading-6">
+                                      <div
+                                        key={segId}
+                                        data-segment-id={seg.id}
+                                        className="leading-6"
+                                      >
                                         {renderSegmentInline(seg)}
                                       </div>
                                     );

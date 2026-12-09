@@ -106,16 +106,20 @@ describe('Restore session store, file triage, priority, and read-only mapping va
     const doc1Buf = await makeMinimalDocxBuffer('甲方：[人名1]，机构：[机构1]');
     const doc2Buf = await makeMinimalDocxBuffer('附件联系人：[人名1]');
     const corruptBuf = new TextEncoder().encode('not-a-valid-zip').buffer;
-    const glossaryJson = JSON.stringify([
-      {
-        id: 'imp-1',
-        original: '词表张三',
-        normalizedKey: 'person:词表张三',
-        placeholder: '[人名1]',
-        category: 'person',
-        createdAt: 100,
-      },
-    ] satisfies MappingEntry[]);
+    const glossaryJson = JSON.stringify({
+      version: 2,
+      entries: [
+        {
+          id: 'imp-1',
+          original: '词表张三',
+          normalizedKey: 'person:词表张三',
+          placeholder: '[人名1]',
+          category: 'person',
+          createdAt: 100,
+        },
+      ] satisfies MappingEntry[],
+      columnTransforms: [],
+    });
 
     const result1 = await importRestoreFilesIntoStore([
       makeMemoryFile('合同.docx', doc1Buf),
@@ -171,16 +175,20 @@ describe('Restore session store, file triage, priority, and read-only mapping va
   it('enforces inline override > imported glossary > vault priority, syncs skip/override across batch, and keeps vault strictly read-only', async () => {
     const doc1Buf = await makeMinimalDocxBuffer('主合同：[人名1]，签约方：[机构1]，未匹配：[人名9]');
     const doc2Buf = await makeMinimalDocxBuffer('补充协议：[人名1]，未匹配：[人名9]');
-    const glossaryJson = JSON.stringify([
-      {
-        id: 'imp-1',
-        original: '词表张三',
-        normalizedKey: 'person:词表张三',
-        placeholder: '[人名1]',
-        category: 'person',
-        createdAt: 100,
-      },
-    ] satisfies MappingEntry[]);
+    const glossaryJson = JSON.stringify({
+      version: 2,
+      entries: [
+        {
+          id: 'imp-1',
+          original: '词表张三',
+          normalizedKey: 'person:词表张三',
+          placeholder: '[人名1]',
+          category: 'person',
+          createdAt: 100,
+        },
+      ] satisfies MappingEntry[],
+      columnTransforms: [],
+    });
 
     await importRestoreFilesIntoStore([
       makeMemoryFile('主合同.docx', doc1Buf),

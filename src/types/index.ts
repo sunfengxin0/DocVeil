@@ -84,18 +84,132 @@ export interface RuleDefinition {
   enDesc: string;
 }
 
-export type InputMode = 'text' | 'file' | 'docx_batch';
+export type InputMode = 'text' | 'docx_batch' | 'spreadsheet_batch';
 
 export type SupportedFileExt = 'txt' | 'md' | 'csv' | 'docx' | 'xlsx';
 
-export interface LoadedFileMeta {
-  name: string;
-  ext: SupportedFileExt;
-  size: number;
-  buffer: ArrayBuffer;
-  charCount: number;
-  sheetNames?: string[];
-  truncatedRowsWarning?: boolean;
+export type DocumentFileKind = 'docx' | 'md' | 'txt';
+
+export type TextFileEncoding = 'utf-8' | 'utf-8-bom' | 'gbk';
+
+export type TextLineEnding = '\n' | '\r\n';
+
+export type MarkdownImageKind = 'data' | 'remote' | 'local';
+
+export type MarkdownInlineNode =
+  | {
+      type: 'text';
+      text: string;
+      start: number;
+      end: number;
+      inlineGroupId: string;
+    }
+  | {
+      type: 'code_inline';
+      text: string;
+      start: number;
+      end: number;
+      inlineGroupId: string;
+    }
+  | {
+      type: 'strong' | 'em' | 'strike';
+      children: MarkdownInlineNode[];
+    }
+  | {
+      type: 'link';
+      href: string;
+      hrefStart: number;
+      hrefEnd: number;
+      children: MarkdownInlineNode[];
+    }
+  | {
+      type: 'image';
+      alt: string;
+      altStart: number;
+      altEnd: number;
+      src: string;
+      srcStart: number;
+      srcEnd: number;
+      imageKind: MarkdownImageKind;
+    }
+  | {
+      type: 'softbreak' | 'hardbreak';
+    };
+
+export interface MarkdownTableCellNode {
+  segmentId: string;
+  align?: 'left' | 'center' | 'right';
+  isHeader?: boolean;
+  children: MarkdownInlineNode[];
+}
+
+export interface MarkdownListItemNode {
+  checked?: boolean;
+  blocks: MarkdownBlockNode[];
+}
+
+export type MarkdownBlockNode =
+  | {
+      type: 'heading';
+      level: 1 | 2 | 3 | 4 | 5 | 6;
+      segmentId: string;
+      children: MarkdownInlineNode[];
+    }
+  | {
+      type: 'paragraph';
+      segmentId: string;
+      children: MarkdownInlineNode[];
+    }
+  | {
+      type: 'code_block';
+      segmentId: string;
+      language: string;
+      text: string;
+      start: number;
+      end: number;
+      inlineGroupId: string;
+    }
+  | {
+      type: 'blockquote';
+      blocks: MarkdownBlockNode[];
+    }
+  | {
+      type: 'list';
+      ordered: boolean;
+      startNumber?: number;
+      items: MarkdownListItemNode[];
+    }
+  | {
+      type: 'table';
+      headers: MarkdownTableCellNode[];
+      rows: MarkdownTableCellNode[][];
+    }
+  | {
+      type: 'hr';
+    };
+
+export interface ParsedTextLineSegment {
+  segmentId: string;
+  text: string;
+  start: number;
+  end: number;
+}
+
+export interface ParsedTextDocument {
+  kind: 'md' | 'txt';
+  rawText: string;
+  encoding: TextFileEncoding;
+  lineEnding: TextLineEnding;
+  hasImages: boolean;
+  frontmatter: {
+    start: number;
+    end: number;
+    contentStart: number;
+    contentEnd: number;
+    raw: string;
+  } | null;
+  blocks: MarkdownBlockNode[];
+  lines: ParsedTextLineSegment[];
 }
 
 export type DocxSectionType =
@@ -183,34 +297,147 @@ export interface ManualMark {
 export interface DocxBatchItem {
   id: string;
   name: string;
+  kind?: DocumentFileKind;
   size: number;
   buffer: ArrayBuffer;
   status: 'parsing' | 'detecting' | 'ready' | 'error';
   errorMessage?: string;
   parsed: DocxParsedDocument | null;
+  textParsed?: ParsedTextDocument | null;
   spans: RedactionSpan[];
   manualMarks: ManualMark[];
   disabledOccurrences: Record<string, boolean>;
 }
 
-export type RestoreMode = 'text' | 'docx_batch';
+export type ColumnPolicyType =
+  | 'redact_column'
+  | 'format_preserving'
+  | 'content_scan'
+  | 'keep';
+
+export type FormatPreservingKind = 'affine_number' | 'date_shift';
+
+export interface ColumnTransformParam {
+  id: string;
+  semanticHeader: string;
+  sheetName: string;
+  colIndex: number;
+  kind: FormatPreservingKind;
+  /** Affine number transform: y = a * x + b */
+  a?: number;
+  b?: number;
+  /** Decimal precision for rounding after inverse affine transform */
+  decimals?: number;
+  /** Date shift transform: d' = d + deltaDays */
+  deltaDays?: number;
+}
+
+export interface ExportGlossaryV2 {
+  version: 2;
+  entries: MappingEntry[];
+  columnTransforms: ColumnTransformParam[];
+}
+
+export interface HeaderRegion {
+  /** 0-indexed inclusive start row; -1 when no header region exists */
+  startRow: number;
+  /** 0-indexed inclusive end row; data starts at endRow + 1 */
+  endRow: number;
+}
+
+export interface ColumnWarning {
+  category: EntityCategory;
+  sampleCount: number;
+  sampleValue: string;
+}
+
+export interface SpreadsheetColumnConfig {
+  colIndex: number;
+  semanticHeader: string;
+  /** Optional user override pointing to a specific row inside HeaderRegion */
+  headerCellOverrideRow?: number;
+  policy: ColumnPolicyType;
+  category: EntityCategory;
+  /** Custom prefix when category === 'custom' or user edits prefix */
+  customPrefix?: string;
+  transformKind?: FormatPreservingKind;
+  enableNer?: boolean;
+  warning?: ColumnWarning;
+  detectedType: 'text' | 'number' | 'date' | 'mixed' | 'empty';
+}
+
+export interface SpreadsheetMergeRange {
+  startRow: number;
+  startCol: number;
+  endRow: number;
+  endCol: number;
+}
+
+export interface SpreadsheetFormulaCell {
+  row: number;
+  col: number;
+  ref: string;
+  formula: string;
+  cachedValue: string;
+  /** Original cell type attribute if any (e.g. 'str', 'b', 'e', undefined for numeric) */
+  cellType?: string;
+}
+
+export interface SpreadsheetComment {
+  ref: string;
+  text: string;
+}
+
+export interface ParsedSpreadsheetSheet {
+  name: string;
+  sheetIndex: number;
+  sheetPath?: string;
+  commentPath?: string;
+  hidden: boolean;
+  hiddenRows: number[];
+  hiddenCols: number[];
+  merges: SpreadsheetMergeRange[];
+  rows: string[][];
+  rowCount: number;
+  colCount: number;
+  headerRegion: HeaderRegion;
+  columns: SpreadsheetColumnConfig[];
+  formulas: SpreadsheetFormulaCell[];
+  comments: SpreadsheetComment[];
+  dateColumnsHint: Record<number, boolean>;
+  exportAsStaticValues: boolean;
+}
+
+export interface ParsedSpreadsheetFile {
+  fileName: string;
+  ext: 'xlsx' | 'csv';
+  encoding?: 'utf-8' | 'utf-8-bom' | 'gbk';
+  sheets: ParsedSpreadsheetSheet[];
+  totalRows: number;
+}
+
+export type RestoreMode = 'text' | 'docx_batch' | 'spreadsheet_batch';
 
 export type RestoreSourceLayer = 'override' | 'imported_glossary' | 'mapping_vault';
 
 export interface ImportedGlossary {
   fileName: string;
+  version: 2;
   entries: MappingEntry[];
+  columnTransforms?: ColumnTransformParam[];
   importedAt: number;
 }
 
 export interface RestoreDocxItem {
   id: string;
   name: string;
+  kind?: DocumentFileKind;
   size: number;
   buffer: ArrayBuffer;
   status: 'parsing' | 'ready' | 'error';
   errorMessage?: string;
   parsed: DocxParsedDocument | null;
+  textParsed?: ParsedTextDocument | null;
 }
 
 export type ModelLoadStatus =

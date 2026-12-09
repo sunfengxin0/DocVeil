@@ -1,9 +1,20 @@
 import { create } from 'zustand';
 import { parseDocx } from '@/engine/documents/docxProcessor';
+import {
+  getDocumentFileKind,
+  parseTextDocument,
+} from '@/engine/documents/textDocumentProcessor';
+import { parseSpreadsheetBuffer } from '@/engine/documents/spreadsheetEngine';
 import { parseImportedGlossaryJson } from '@/engine/restore';
-import type { ImportedGlossary, RestoreDocxItem, RestoreMode } from '@/types';
+import type {
+  ImportedGlossary,
+  ParsedSpreadsheetFile,
+  RestoreDocxItem,
+  RestoreMode,
+} from '@/types';
 
 export const RESTORE_MAX_FILE_BYTES = 30 * 1024 * 1024;
+export const RESTORE_MAX_SPREADSHEET_BYTES = 100 * 1024 * 1024;
 
 export interface RestoreInputFile {
   name: string;
@@ -12,8 +23,20 @@ export interface RestoreInputFile {
   text: () => Promise<string>;
 }
 
+export interface RestoreSpreadsheetItem {
+  id: string;
+  name: string;
+  size: number;
+  buffer: ArrayBuffer;
+  status: 'parsing' | 'ready' | 'error';
+  errorMessage?: string;
+  parsed: ParsedSpreadsheetFile | null;
+  activeSheetIndex: number;
+}
+
 export type RestoreImportWarningCode =
   | 'legacy_doc'
+  | 'legacy_spreadsheet'
   | 'oversized'
   | 'unsupported'
   | 'invalid_glossary';
@@ -26,6 +49,7 @@ export interface RestoreImportWarning {
 
 export interface RestoreImportResult {
   addedDocxIds: string[];
+  addedSpreadsheetIds: string[];
   glossaryLoaded: boolean;
   warnings: RestoreImportWarning[];
 }
@@ -38,9 +62,19 @@ interface RestoreState {
   highlightRestored: boolean;
   docxBatch: RestoreDocxItem[];
   activeDocxId: string | null;
+  spreadsheetBatch: RestoreSpreadsheetItem[];
+  activeSpreadsheetId: string | null;
   importedGlossary: ImportedGlossary | null;
   /** Batch-wide skipped canonical placeholders (e.g. { '[人名1]': true }) */
   disabledPlaceholders: Record<string, boolean>;
+  /** Batch-wide skipped entity categories for large spreadsheets */
+  disabledCategories: Record<string, boolean>;
+  /** Skipped spreadsheet columns keyed by `${sheetName}::${colIndex}` */
+  disabledColumns: Record<string, boolean>;
+  /** Disabled format-preserving transform IDs */
+  disabledTransformIds: Record<string, boolean>;
+  /** Manual column rebindings for renamed transform columns */
+  transformBindings: Record<string, { sheetName: string; colIndex: number }>;
   /** Session-only inline overrides (canonical placeholder -> original text). Never persisted. */
   inlineOverrides: Record<string, string>;
 
@@ -51,17 +85,26 @@ interface RestoreState {
   updateDocxItem: (id: string, patch: Partial<RestoreDocxItem>) => void;
   setActiveDocxId: (id: string) => void;
   removeDocxFile: (id: string) => void;
+  addSpreadsheetFiles: (files: Array<{ name: string; size: number; buffer: ArrayBuffer }>) => string[];
+  updateSpreadsheetItem: (id: string, patch: Partial<RestoreSpreadsheetItem>) => void;
+  setActiveSpreadsheetId: (id: string) => void;
+  setSpreadsheetSheetIndex: (id: string, sheetIndex: number) => void;
+  removeSpreadsheetFile: (id: string) => void;
   returnToTextMode: () => void;
 
   setImportedGlossary: (glossary: ImportedGlossary | null) => void;
   clearImportedGlossary: () => void;
   togglePlaceholderDisabled: (placeholder: string) => void;
+  toggleCategoryDisabled: (category: string) => void;
+  toggleColumnDisabled: (colKey: string) => void;
+  toggleTransformDisabled: (transformId: string) => void;
+  setTransformBinding: (transformId: string, binding: { sheetName: string; colIndex: number }) => void;
   setInlineOverride: (placeholder: string, value: string) => void;
   clearInlineOverride: (placeholder: string) => void;
   clearRestoreSession: () => void;
 }
 
-function deduplicateDocxName(name: string, existingNames: Set<string>): string {
+function deduplicateName(name: string, existingNames: Set<string>): string {
   if (!existingNames.has(name)) return name;
   const dotIdx = name.lastIndexOf('.');
   const base = dotIdx > 0 ? name.slice(0, dotIdx) : name;
@@ -82,9 +125,20 @@ export function selectActiveRestoreDocx(
   );
 }
 
+export function selectActiveRestoreSpreadsheet(
+  state: Pick<RestoreState, 'mode' | 'spreadsheetBatch' | 'activeSpreadsheetId'>,
+): RestoreSpreadsheetItem | null {
+  if (state.mode !== 'spreadsheet_batch') return null;
+  return (
+    state.spreadsheetBatch.find((item) => item.id === state.activeSpreadsheetId) ??
+    state.spreadsheetBatch[0] ??
+    null
+  );
+}
+
 /**
  * Pure in-memory session store for the Restore page.
- * Strictly read-only with respect to localStorage / Mapping Vault (zero persistence middleware).
+ * Strictly read-only with respect to IndexedDB / Mapping Vault (zero persistence middleware).
  */
 export const useRestoreStore = create<RestoreState>((set) => ({
   mode: 'text',
@@ -93,8 +147,14 @@ export const useRestoreStore = create<RestoreState>((set) => ({
   highlightRestored: true,
   docxBatch: [],
   activeDocxId: null,
+  spreadsheetBatch: [],
+  activeSpreadsheetId: null,
   importedGlossary: null,
   disabledPlaceholders: {},
+  disabledCategories: {},
+  disabledColumns: {},
+  disabledTransformIds: {},
+  transformBindings: {},
   inlineOverrides: {},
 
   setInputText: (inputText) => set({ inputText }),
@@ -109,15 +169,17 @@ export const useRestoreStore = create<RestoreState>((set) => ({
       const newItems: RestoreDocxItem[] = files.map((file) => {
         const id = crypto.randomUUID();
         addedIds.push(id);
-        const uniqueName = deduplicateDocxName(file.name, existingNames);
+        const uniqueName = deduplicateName(file.name, existingNames);
         existingNames.add(uniqueName);
         return {
           id,
           name: uniqueName,
+          kind: getDocumentFileKind(file.name) ?? 'docx',
           size: file.size,
           buffer: file.buffer,
           status: 'parsing',
           parsed: null,
+          textParsed: null,
         };
       });
 
@@ -131,6 +193,8 @@ export const useRestoreStore = create<RestoreState>((set) => ({
         mode: 'docx_batch',
         docxBatch: nextBatch,
         activeDocxId: nextActiveId,
+        spreadsheetBatch: [],
+        activeSpreadsheetId: null,
       };
     });
     return addedIds;
@@ -165,11 +229,89 @@ export const useRestoreStore = create<RestoreState>((set) => ({
       };
     }),
 
+  addSpreadsheetFiles: (files) => {
+    const addedIds: string[] = [];
+    set((state) => {
+      const baseBatch = state.mode === 'spreadsheet_batch' ? state.spreadsheetBatch : [];
+      const existingNames = new Set(baseBatch.map((item) => item.name));
+      const newItems: RestoreSpreadsheetItem[] = files.map((file) => {
+        const id = crypto.randomUUID();
+        addedIds.push(id);
+        const uniqueName = deduplicateName(file.name, existingNames);
+        existingNames.add(uniqueName);
+        return {
+          id,
+          name: uniqueName,
+          size: file.size,
+          buffer: file.buffer,
+          status: 'parsing',
+          parsed: null,
+          activeSheetIndex: 0,
+        };
+      });
+
+      const nextBatch = [...baseBatch, ...newItems];
+      const nextActiveId =
+        state.mode === 'spreadsheet_batch' && state.activeSpreadsheetId
+          ? state.activeSpreadsheetId
+          : (newItems[0]?.id ?? null);
+
+      return {
+        mode: 'spreadsheet_batch',
+        spreadsheetBatch: nextBatch,
+        activeSpreadsheetId: nextActiveId,
+        docxBatch: [],
+        activeDocxId: null,
+      };
+    });
+    return addedIds;
+  },
+
+  updateSpreadsheetItem: (id, patch) =>
+    set((state) => ({
+      spreadsheetBatch: state.spreadsheetBatch.map((item) =>
+        item.id === id ? { ...item, ...patch } : item,
+      ),
+    })),
+
+  setActiveSpreadsheetId: (activeSpreadsheetId) => set({ activeSpreadsheetId }),
+
+  setSpreadsheetSheetIndex: (id, sheetIndex) =>
+    set((state) => ({
+      spreadsheetBatch: state.spreadsheetBatch.map((item) =>
+        item.id === id ? { ...item, activeSheetIndex: sheetIndex } : item,
+      ),
+    })),
+
+  removeSpreadsheetFile: (id) =>
+    set((state) => {
+      const idx = state.spreadsheetBatch.findIndex((item) => item.id === id);
+      if (idx === -1) return state;
+      const nextBatch = state.spreadsheetBatch.filter((item) => item.id !== id);
+      if (nextBatch.length === 0) {
+        return {
+          mode: 'text',
+          spreadsheetBatch: [],
+          activeSpreadsheetId: null,
+        };
+      }
+      const nextActiveId =
+        state.activeSpreadsheetId === id
+          ? (nextBatch[Math.min(idx, nextBatch.length - 1)]?.id ?? nextBatch[0].id)
+          : state.activeSpreadsheetId;
+      return {
+        spreadsheetBatch: nextBatch,
+        activeSpreadsheetId: nextActiveId,
+      };
+    }),
+
   returnToTextMode: () =>
     set({
       mode: 'text',
       docxBatch: [],
       activeDocxId: null,
+      spreadsheetBatch: [],
+      activeSpreadsheetId: null,
     }),
 
   setImportedGlossary: (importedGlossary) => set({ importedGlossary }),
@@ -182,6 +324,35 @@ export const useRestoreStore = create<RestoreState>((set) => ({
       else next[placeholder] = true;
       return { disabledPlaceholders: next };
     }),
+
+  toggleCategoryDisabled: (category) =>
+    set((state) => {
+      const next = { ...state.disabledCategories };
+      if (next[category]) delete next[category];
+      else next[category] = true;
+      return { disabledCategories: next };
+    }),
+
+  toggleColumnDisabled: (colKey) =>
+    set((state) => {
+      const next = { ...state.disabledColumns };
+      if (next[colKey]) delete next[colKey];
+      else next[colKey] = true;
+      return { disabledColumns: next };
+    }),
+
+  toggleTransformDisabled: (transformId) =>
+    set((state) => {
+      const next = { ...state.disabledTransformIds };
+      if (next[transformId]) delete next[transformId];
+      else next[transformId] = true;
+      return { disabledTransformIds: next };
+    }),
+
+  setTransformBinding: (transformId, binding) =>
+    set((state) => ({
+      transformBindings: { ...state.transformBindings, [transformId]: binding },
+    })),
 
   setInlineOverride: (placeholder, value) =>
     set((state) => {
@@ -210,32 +381,45 @@ export const useRestoreStore = create<RestoreState>((set) => ({
       highlightRestored: true,
       docxBatch: [],
       activeDocxId: null,
+      spreadsheetBatch: [],
+      activeSpreadsheetId: null,
       importedGlossary: null,
       disabledPlaceholders: {},
+      disabledCategories: {},
+      disabledColumns: {},
+      disabledTransformIds: {},
+      transformBindings: {},
       inlineOverrides: {},
     }),
 }));
 
 /**
- * Auto-triages mixed .docx and .json files into the Restore session store,
- * parsing each .docx independently so single-file corruption never blocks the batch.
- * Strictly zero write side-effects to Mapping Vault / localStorage.
+ * Auto-triages mixed .docx, .xlsx, .csv, and .json files into the Restore session store,
+ * parsing each file independently so single-file corruption never blocks the batch.
+ * Strictly zero write side-effects to Mapping Vault / IndexedDB.
  */
 export async function importRestoreFilesIntoStore(
   files: RestoreInputFile[],
 ): Promise<RestoreImportResult> {
   const warnings: RestoreImportWarning[] = [];
   const validDocxEntries: Array<{ name: string; size: number; buffer: ArrayBuffer }> = [];
+  const validSpreadsheetEntries: Array<{ name: string; size: number; buffer: ArrayBuffer }> = [];
   let loadedGlossary: ImportedGlossary | null = null;
 
   for (const file of files) {
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-    if (file.size > RESTORE_MAX_FILE_BYTES) {
+    const isSpreadsheet = ext === 'xlsx' || ext === 'csv';
+    const maxBytes = isSpreadsheet ? RESTORE_MAX_SPREADSHEET_BYTES : RESTORE_MAX_FILE_BYTES;
+    if (file.size > maxBytes) {
       warnings.push({ fileName: file.name, code: 'oversized' });
       continue;
     }
     if (ext === 'doc') {
       warnings.push({ fileName: file.name, code: 'legacy_doc' });
+      continue;
+    }
+    if (ext === 'xls' || ext === 'ods' || ext === 'numbers') {
+      warnings.push({ fileName: file.name, code: 'legacy_spreadsheet' });
       continue;
     }
     if (ext === 'json') {
@@ -251,9 +435,14 @@ export async function importRestoreFilesIntoStore(
       }
       continue;
     }
-    if (ext === 'docx') {
+    if (ext === 'docx' || ext === 'md' || ext === 'markdown' || ext === 'txt') {
       const buffer = await file.arrayBuffer();
       validDocxEntries.push({ name: file.name, size: file.size, buffer });
+      continue;
+    }
+    if (ext === 'xlsx' || ext === 'csv') {
+      const buffer = await file.arrayBuffer();
+      validSpreadsheetEntries.push({ name: file.name, size: file.size, buffer });
       continue;
     }
     warnings.push({ fileName: file.name, code: 'unsupported' });
@@ -272,18 +461,56 @@ export async function importRestoreFilesIntoStore(
     await Promise.all(
       addedDocxIds.map(async (id, idx) => {
         const entry = validDocxEntries[idx];
+        const kind = getDocumentFileKind(entry.name) ?? 'docx';
         try {
-          const parsed = await parseDocx(entry.buffer);
+          if (kind === 'docx') {
+            const parsed = await parseDocx(entry.buffer);
+            useRestoreStore.getState().updateDocxItem(id, {
+              status: 'ready',
+              parsed,
+              textParsed: null,
+              errorMessage: undefined,
+            });
+          } else {
+            const textParsed = parseTextDocument(entry.buffer, kind);
+            useRestoreStore.getState().updateDocxItem(id, {
+              status: 'ready',
+              parsed: null,
+              textParsed,
+              errorMessage: undefined,
+            });
+          }
+        } catch (err) {
           useRestoreStore.getState().updateDocxItem(id, {
+            status: 'error',
+            parsed: null,
+            textParsed: null,
+            errorMessage: err instanceof Error ? err.message : `Failed to parse .${kind} file`,
+          });
+        }
+      }),
+    );
+  }
+
+  let addedSpreadsheetIds: string[] = [];
+  if (validSpreadsheetEntries.length > 0) {
+    addedSpreadsheetIds = store.addSpreadsheetFiles(validSpreadsheetEntries);
+
+    await Promise.all(
+      addedSpreadsheetIds.map(async (id, idx) => {
+        const entry = validSpreadsheetEntries[idx];
+        try {
+          const parsed = await parseSpreadsheetBuffer(entry.buffer, entry.name);
+          useRestoreStore.getState().updateSpreadsheetItem(id, {
             status: 'ready',
             parsed,
             errorMessage: undefined,
           });
         } catch (err) {
-          useRestoreStore.getState().updateDocxItem(id, {
+          useRestoreStore.getState().updateSpreadsheetItem(id, {
             status: 'error',
             parsed: null,
-            errorMessage: err instanceof Error ? err.message : 'Failed to parse .docx file',
+            errorMessage: err instanceof Error ? err.message : 'Failed to parse spreadsheet file',
           });
         }
       }),
@@ -292,6 +519,7 @@ export async function importRestoreFilesIntoStore(
 
   return {
     addedDocxIds,
+    addedSpreadsheetIds,
     glossaryLoaded: loadedGlossary !== null,
     warnings,
   };

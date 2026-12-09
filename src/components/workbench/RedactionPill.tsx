@@ -36,8 +36,15 @@ export function RedactionPill({
     <span
       role="button"
       tabIndex={0}
+      data-span-id={span.id}
       title={tooltip}
-      onClick={() => onToggle(span)}
+      onClick={() => {
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+          return;
+        }
+        onToggle(span);
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         onEdit(span, e.currentTarget);
@@ -62,17 +69,30 @@ export function RedactionPill({
       {span.enabled ? (
         <>
           <span
+            data-redaction-placeholder="true"
             className={cn(
-              'mr-1 inline-block rounded-sm px-1 py-0 font-mono text-[13px] font-medium whitespace-nowrap align-baseline leading-[1.35]',
+              'mr-1 inline-block rounded-sm px-1 py-0 font-mono text-[13px] font-medium whitespace-nowrap align-baseline leading-[1.35] select-none',
               color.tag,
             )}
           >
             {span.placeholder}
           </span>
-          <span className="text-[13px] text-muted-foreground">{span.original}</span>
+          <span
+            data-char-start={span.start}
+            data-char-end={span.end}
+            className="text-[13px] text-muted-foreground"
+          >
+            {span.original}
+          </span>
         </>
       ) : (
-        <span className="text-[13px] text-foreground">{span.original}</span>
+        <span
+          data-char-start={span.start}
+          data-char-end={span.end}
+          className="text-[13px] text-foreground"
+        >
+          {span.original}
+        </span>
       )}
     </span>
   );

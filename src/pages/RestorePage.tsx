@@ -35,10 +35,18 @@ import {
 } from '@/engine/restore';
 import { exportRestoredDocx } from '@/engine/documents/docxProcessor';
 import {
+  getBatchItemSourceText,
+  getDocumentFileKind,
+  isDocumentBatchItemReady,
+  resolveItemKind,
+} from '@/engine/documents/textDocumentProcessor';
+import {
   createRestoredDocxExportBundle,
   triggerBrowserDownload,
 } from '@/engine/documents/exportBundle';
 import { DocxRestorePreview } from '@/components/restore/DocxRestorePreview';
+import { TextDocumentRestorePreview } from '@/components/restore/TextDocumentRestorePreview';
+import { SpreadsheetRestoreWorkspace } from '@/components/restore/SpreadsheetRestoreWorkspace';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -53,6 +61,9 @@ const PREVIEW_DEBOUNCE_MS = 150;
 
 function formatImportWarnings(warnings: RestoreImportWarning[], locale: Locale): string {
   const legacy = warnings.filter((w) => w.code === 'legacy_doc').map((w) => w.fileName);
+  const legacySheet = warnings
+    .filter((w) => w.code === 'legacy_spreadsheet')
+    .map((w) => w.fileName);
   const oversized = warnings.filter((w) => w.code === 'oversized').map((w) => w.fileName);
   const invalidGlossary = warnings
     .filter((w) => w.code === 'invalid_glossary')
@@ -67,11 +78,18 @@ function formatImportWarnings(warnings: RestoreImportWarning[], locale: Locale):
         : `Legacy .doc not supported (save as .docx first): ${legacy.join(', ')}`,
     );
   }
+  if (legacySheet.length > 0) {
+    parts.push(
+      locale === 'zh'
+        ? `旧版表格暂不支持，请先另存为 .xlsx 或 .csv：${legacySheet.join('、')}`
+        : `Legacy spreadsheet not supported (save as .xlsx or .csv): ${legacySheet.join(', ')}`,
+    );
+  }
   if (oversized.length > 0) {
     parts.push(
       locale === 'zh'
-        ? `单文件超过 30 MB 上限已跳过：${oversized.join('、')}`
-        : `Skipped files over 30 MB: ${oversized.join(', ')}`,
+        ? `文件超出大小上限已跳过：${oversized.join('、')}`
+        : `Skipped oversized files: ${oversized.join(', ')}`,
     );
   }
   if (invalidGlossary.length > 0) {
@@ -84,8 +102,8 @@ function formatImportWarnings(warnings: RestoreImportWarning[], locale: Locale):
   if (unsupported.length > 0) {
     parts.push(
       locale === 'zh'
-        ? `仅支持 .docx 与 .json 词表，已跳过：${unsupported.join('、')}`
-        : `Only .docx and .json glossary files are supported; skipped: ${unsupported.join(', ')}`,
+        ? `仅支持 .docx / .md / .txt / .xlsx / .csv 与 .json 词表，已跳过：${unsupported.join('、')}`
+        : `Only .docx / .md / .txt / .xlsx / .csv and .json glossary files are supported; skipped: ${unsupported.join(', ')}`,
     );
   }
   return parts.join(locale === 'zh' ? '；' : '; ');
@@ -154,7 +172,7 @@ function PlaceholderRow({
           />
           <span
             className={cn(
-              'inline-flex shrink-0 items-center rounded px-1.5 py-0.5 font-mono text-[12px] font-medium',
+              'inline-flex shrink-0 items-center rounded px-1.5 py-0.5 font-mono text-[13px] font-medium',
               color.tag,
               disabled && 'opacity-60',
             )}
@@ -162,18 +180,18 @@ function PlaceholderRow({
             {item.placeholder}
           </span>
           {!item.matched && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium text-warning">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-warning/15 px-1.5 py-0.5 text-[13px] font-medium text-warning">
               <AlertTriangle className="h-3 w-3" />
               {t.restoreUnmatchedLabel}
             </span>
           )}
           {item.matched && item.source === 'override' && (
-            <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[11px] font-medium text-accent-foreground">
+            <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[13px] font-medium text-accent-foreground">
               {t.restoreSourceOverride}
             </span>
           )}
           {item.matched && item.source === 'imported_glossary' && (
-            <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+            <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[13px] font-medium text-primary">
               {t.restoreSourceGlossary}
             </span>
           )}
@@ -208,7 +226,7 @@ function PlaceholderRow({
               <RotateCcw className="h-3 w-3" />
             </button>
           )}
-          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground tabular-nums">
+          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[13px] text-muted-foreground tabular-nums">
             ×{item.count}
           </span>
         </div>
@@ -319,6 +337,7 @@ export function RestorePage() {
     () => selectActiveRestoreDocx({ mode, docxBatch, activeDocxId }),
     [mode, docxBatch, activeDocxId],
   );
+  const activeDocKind = activeDocx ? resolveItemKind(activeDocx) : 'docx';
 
   // Three-layer read-only dictionary: inline override > imported glossary > local mapping vault
   const effectiveEntries = useMemo(
@@ -381,32 +400,55 @@ export function RestorePage() {
     const map = new Map<string, { total: number; matched: number; unmatchedPlaceholders: number }>();
     if (mode !== 'docx_batch') return map;
     for (const doc of docxBatch) {
-      if (doc.status !== 'ready' || !doc.parsed) continue;
-      const matches = scanRestoreTokens(doc.parsed.extractedText, effectiveEntries, fullwidthCompat);
-      const analysis = analyzeDocxRestoreMatches(doc.parsed, matches);
-      map.set(doc.id, {
-        total: matches.length,
-        matched: analysis.matchedOccurrenceCount,
-        unmatchedPlaceholders: analysis.unmatchedPlaceholderCount,
-      });
+      if (!isDocumentBatchItemReady(doc)) continue;
+      const sourceText = getBatchItemSourceText(doc);
+      const matches = scanRestoreTokens(sourceText, effectiveEntries, fullwidthCompat);
+      if (resolveItemKind(doc) === 'docx' && doc.parsed) {
+        const analysis = analyzeDocxRestoreMatches(doc.parsed, matches);
+        map.set(doc.id, {
+          total: matches.length,
+          matched: analysis.matchedOccurrenceCount,
+          unmatchedPlaceholders: analysis.unmatchedPlaceholderCount,
+        });
+      } else {
+        const grouped = groupRestoreMatches(matches);
+        map.set(doc.id, {
+          total: matches.length,
+          matched: matches.filter((m) => m.matched).length,
+          unmatchedPlaceholders: grouped.filter((g) => !g.matched).length,
+        });
+      }
     }
     return map;
   }, [mode, docxBatch, effectiveEntries, fullwidthCompat]);
 
-  // Active Word doc analysis
+  // Active document analysis (supports .docx, .md, and .txt)
   const activeDocAnalysis = useMemo(() => {
-    if (mode !== 'docx_batch' || !activeDocx?.parsed || activeDocx.status !== 'ready') return null;
-    const matches = scanRestoreTokens(
-      activeDocx.parsed.extractedText,
-      effectiveEntries,
-      fullwidthCompat,
-    );
-    return analyzeDocxRestoreMatches(activeDocx.parsed, matches);
-  }, [mode, activeDocx, effectiveEntries, fullwidthCompat]);
+    if (mode !== 'docx_batch' || !activeDocx || !isDocumentBatchItemReady(activeDocx)) return null;
+    const sourceText = getBatchItemSourceText(activeDocx);
+    const matches = scanRestoreTokens(sourceText, effectiveEntries, fullwidthCompat);
+    if (activeDocKind === 'docx' && activeDocx.parsed) {
+      return analyzeDocxRestoreMatches(activeDocx.parsed, matches);
+    }
+    const grouped = groupRestoreMatches(matches);
+    return {
+      matches,
+      grouped,
+      matchedOccurrenceCount: matches.filter((m) => m.matched).length,
+      unmatchedPlaceholderCount: grouped.filter((g) => !g.matched).length,
+      commentMatchCount: 0,
+    };
+  }, [mode, activeDocx, activeDocKind, effectiveEntries, fullwidthCompat]);
 
-  // Debounced in-memory OOXML restore generation for right-side Shadow DOM preview
+  // Debounced in-memory OOXML restore generation for right-side Shadow DOM preview (.docx only)
   useEffect(() => {
-    if (mode !== 'docx_batch' || !activeDocx || activeDocx.status !== 'ready' || !activeDocx.parsed) {
+    if (
+      mode !== 'docx_batch' ||
+      !activeDocx ||
+      activeDocKind !== 'docx' ||
+      activeDocx.status !== 'ready' ||
+      !activeDocx.parsed
+    ) {
       setPreviewBuffer(null);
       setIsPreviewUpdating(false);
       setPreviewError(null);
@@ -448,7 +490,7 @@ export function RestorePage() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [mode, activeDocx, effectiveEntries, disabledSet, fullwidthCompat, highlightRestored, locale]);
+  }, [mode, activeDocx, activeDocKind, effectiveEntries, disabledSet, fullwidthCompat, highlightRestored, locale]);
 
   const showNotice = (msg: string) => {
     setImportNotice(msg);
@@ -471,8 +513,15 @@ export function RestorePage() {
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
-    const hasDocx = files.some((f) => f.name.toLowerCase().endsWith('.docx'));
-    if (mode === 'text' && hasDocx && inputText.trim().length > 0) {
+    const hasDocFile = files.some((f) => {
+      const lower = f.name.toLowerCase();
+      return (
+        getDocumentFileKind(f.name) !== null ||
+        lower.endsWith('.xlsx') ||
+        lower.endsWith('.csv')
+      );
+    });
+    if (mode === 'text' && hasDocFile && inputText.trim().length > 0) {
       setPendingReplaceFiles(files);
       return;
     }
@@ -480,7 +529,7 @@ export function RestorePage() {
   };
 
   const readyDocs = useMemo(
-    () => docxBatch.filter((d) => d.status === 'ready' && d.parsed !== null),
+    () => docxBatch.filter((d) => isDocumentBatchItemReady(d)),
     [docxBatch],
   );
 
@@ -509,7 +558,154 @@ export function RestorePage() {
   };
 
   const pendingDocxCount =
-    pendingReplaceFiles?.filter((f) => f.name.toLowerCase().endsWith('.docx')).length ?? 0;
+    pendingReplaceFiles?.filter((f) => getDocumentFileKind(f.name) !== null).length ?? 0;
+  const pendingSpreadsheetCount =
+    pendingReplaceFiles?.filter((f) => {
+      const lower = f.name.toLowerCase();
+      return lower.endsWith('.xlsx') || lower.endsWith('.csv');
+    }).length ?? 0;
+  const replaceIsSpreadsheet = pendingSpreadsheetCount > 0;
+  const replaceModalTitle = replaceIsSpreadsheet
+    ? t.restoreReplaceSpreadsheetTitle
+    : t.restoreReplaceTitle;
+  const replaceModalDesc = (
+    replaceIsSpreadsheet ? t.restoreReplaceSpreadsheetDesc : t.restoreReplaceDesc
+  ).replace('{count}', String(replaceIsSpreadsheet ? pendingSpreadsheetCount : pendingDocxCount));
+
+  if (mode === 'spreadsheet_batch') {
+    return (
+      <div
+        className="flex h-full min-h-0 flex-col"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            setIsDragOver(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          setIsDragOver(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragOver(false);
+          if (e.dataTransfer.files?.length) {
+            void handleIncomingFiles(e.dataTransfer.files);
+          }
+        }}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept=".docx,.md,.markdown,.txt,.xlsx,.csv,.json"
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) void handleIncomingFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={glossaryInputRef}
+          type="file"
+          accept=".json"
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) void handleIncomingFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+
+        <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5 text-[13px] sm:px-4">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload className="h-3.5 w-3.5 text-muted-foreground" />
+              {t.importRestoreFiles}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => glossaryInputRef.current?.click()}
+            >
+              <BookOpen className="h-3.5 w-3.5 text-primary" />
+              {t.importGlossary}
+            </Button>
+            <Button type="button" variant="ghost" size="xs" onClick={returnToTextMode}>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {t.backToTextRestore}
+            </Button>
+          </div>
+          <div className="flex items-center gap-3">
+            <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-foreground select-none">
+              <Switch
+                checked={highlightRestored}
+                onCheckedChange={(checked) => setHighlightRestored(checked)}
+              />
+              <span>{t.highlightRestored}</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-foreground select-none">
+              <Switch
+                checked={fullwidthCompat}
+                onCheckedChange={(checked) => setFullwidthCompat(checked)}
+              />
+              <span>{t.fullwidthCompat}</span>
+            </label>
+          </div>
+        </div>
+
+        {importedGlossary && (
+          <div className="flex items-center justify-between gap-2 border-b border-primary/20 bg-primary/5 px-4 py-1.5 text-[13px]">
+            <div className="flex min-w-0 items-center gap-2">
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-primary" />
+              <span className="shrink-0 font-medium text-primary">{t.importedGlossaryBadge}</span>
+              <span className="truncate text-foreground" title={importedGlossary.fileName}>
+                {importedGlossary.fileName}
+              </span>
+              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0 font-mono text-[13px] text-primary tabular-nums">
+                {importedGlossary.entries.length}
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={clearImportedGlossary}
+              className="h-6 shrink-0 text-muted-foreground hover:text-destructive"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>{t.clearImportedGlossary}</span>
+            </Button>
+          </div>
+        )}
+
+        {importNotice && (
+          <div className="flex items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-4 py-1.5 text-[13px] text-warning">
+            <span className="truncate">{importNotice}</span>
+            <button type="button" onClick={() => setImportNotice(null)}>
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <SpreadsheetRestoreWorkspace
+          effectiveEntries={effectiveEntries}
+          locale={locale}
+          onAddMoreFiles={() => fileInputRef.current?.click()}
+          onNotice={showNotice}
+        />
+
+        <div className="border-t border-border bg-muted/40 px-4 py-1.5 text-[13px] text-muted-foreground">
+          {t.restoreReadonlyHint}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -537,7 +733,7 @@ export function RestorePage() {
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".docx,.json"
+        accept=".docx,.md,.markdown,.txt,.xlsx,.csv,.json"
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.length) void handleIncomingFiles(e.target.files);
@@ -558,7 +754,7 @@ export function RestorePage() {
         ref={appendDocxInputRef}
         type="file"
         multiple
-        accept=".docx,.json"
+        accept=".docx,.md,.markdown,.txt,.xlsx,.csv,.json"
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.length) void handleIncomingFiles(e.target.files);
@@ -640,7 +836,7 @@ export function RestorePage() {
               <span className="truncate text-foreground" title={importedGlossary.fileName}>
                 {importedGlossary.fileName}
               </span>
-              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0 font-mono text-[12px] text-primary tabular-nums">
+              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0 font-mono text-[13px] text-primary tabular-nums">
                 {importedGlossary.entries.length}
               </span>
             </div>
@@ -663,6 +859,7 @@ export function RestorePage() {
           <div className="flex items-center gap-1.5 overflow-x-auto border-b border-border bg-muted/40 px-3 py-1.5">
             {docxBatch.map((doc) => {
               const isActive = doc.id === activeDocx?.id;
+              const docKind = resolveItemKind(doc);
               const summary = docSummaryMap.get(doc.id);
               const hasUnmatched = (summary?.unmatchedPlaceholders ?? 0) > 0;
               return (
@@ -678,7 +875,7 @@ export function RestorePage() {
                     }
                   }}
                   className={cn(
-                    'group flex max-w-[230px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[13px] transition-colors',
+                    'group flex max-w-[250px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[13px] transition-colors',
                     isActive
                       ? 'border-primary/40 bg-card font-medium text-foreground shadow-2xs'
                       : 'border-transparent bg-transparent text-muted-foreground hover:bg-card/70 hover:text-foreground',
@@ -691,13 +888,16 @@ export function RestorePage() {
                   ) : (
                     <FileText className="h-3.5 w-3.5 shrink-0 text-primary/80" />
                   )}
+                  <span className="shrink-0 rounded bg-muted px-1 py-0 font-mono text-[11px] font-medium uppercase text-muted-foreground">
+                    {docKind}
+                  </span>
                   <span className="truncate" title={doc.name}>
                     {doc.name}
                   </span>
                   {doc.status === 'ready' && summary && (
                     <span
                       className={cn(
-                        'shrink-0 rounded px-1.5 py-0 font-mono text-[12px] tabular-nums',
+                        'shrink-0 rounded px-1.5 py-0 font-mono text-[13px] tabular-nums',
                         hasUnmatched
                           ? 'bg-warning-subtle text-warning'
                           : isActive
@@ -841,7 +1041,7 @@ export function RestorePage() {
         )}
 
         {/* Read-only session footer hint */}
-        <div className="border-t border-border bg-muted/40 px-4 py-2 text-[12px] text-muted-foreground">
+        <div className="border-t border-border bg-muted/40 px-4 py-2 text-[13px] text-muted-foreground">
           {t.restoreReadonlyHint}
         </div>
       </section>
@@ -852,14 +1052,14 @@ export function RestorePage() {
           <div className="flex min-w-0 items-center gap-2">
             <span className="font-medium text-foreground">{t.restorePreviewTitle}</span>
             {mode === 'docx_batch' && isPreviewUpdating && (
-              <span className="inline-flex items-center gap-1 text-[12px] text-primary">
+              <span className="inline-flex items-center gap-1 text-[13px] text-primary">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 {t.restoreUpdatingPreview}
               </span>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-3">
-            <label className="flex cursor-pointer items-center gap-1.5 text-[12px] text-foreground select-none">
+            <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-foreground select-none">
               <Switch
                 checked={highlightRestored}
                 onCheckedChange={(checked) => setHighlightRestored(checked)}
@@ -914,14 +1114,30 @@ export function RestorePage() {
               <p className="text-[13px] opacity-90">{activeDocx.errorMessage}</p>
             </div>
           ) : activeDocx ? (
-            <DocxRestorePreview
-              docId={activeDocx.id}
-              buffer={previewBuffer}
-              isUpdating={isPreviewUpdating || activeDocx.status === 'parsing'}
-              error={previewError}
-              locale={locale}
-              scrollContainerRef={previewScrollRef}
-            />
+            activeDocKind === 'docx' ? (
+              <DocxRestorePreview
+                docId={activeDocx.id}
+                buffer={previewBuffer}
+                isUpdating={isPreviewUpdating || activeDocx.status === 'parsing'}
+                error={previewError}
+                locale={locale}
+                scrollContainerRef={previewScrollRef}
+              />
+            ) : activeDocx.textParsed ? (
+              <TextDocumentRestorePreview
+                textParsed={activeDocx.textParsed}
+                entries={effectiveEntries}
+                disabledPlaceholders={disabledSet}
+                fullwidthCompat={fullwidthCompat}
+                highlightRestored={highlightRestored}
+                locale={locale}
+              />
+            ) : (
+              <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                <span>{t.restoreParsingDocx}</span>
+              </div>
+            )
           ) : null}
         </div>
 
@@ -988,11 +1204,11 @@ export function RestorePage() {
         </div>
       </section>
 
-      {/* Confirm dialog when dropping .docx onto non-empty text mode */}
+      {/* Confirm dialog when dropping .docx / .xlsx / .csv onto non-empty text mode */}
       <ConfirmDialog
         open={pendingReplaceFiles !== null}
-        title={t.restoreReplaceTitle}
-        description={t.restoreReplaceDesc.replace('{count}', String(pendingDocxCount))}
+        title={replaceModalTitle}
+        description={replaceModalDesc}
         confirmLabel={t.restoreReplaceConfirm}
         cancelLabel={t.restoreCancel}
         onCancel={() => setPendingReplaceFiles(null)}

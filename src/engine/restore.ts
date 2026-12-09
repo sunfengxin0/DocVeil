@@ -144,8 +144,9 @@ export function buildEffectiveRestoreEntries(
 }
 
 /**
- * Parses and validates an Export Glossary JSON file (MappingEntry[] format)
- * into a session-scoped ImportedGlossary without touching localStorage.
+ * Parses and validates an Export Glossary v2 JSON file
+ * `{ version: 2, entries, columnTransforms }` into a session-scoped ImportedGlossary
+ * without touching IndexedDB.
  */
 export function parseImportedGlossaryJson(rawJson: string, fileName: string): ImportedGlossary {
   let parsed: unknown;
@@ -155,16 +156,31 @@ export function parseImportedGlossaryJson(rawJson: string, fileName: string): Im
     throw new Error(`Invalid JSON syntax in ${fileName}`);
   }
 
-  if (!Array.isArray(parsed)) {
-    throw new Error(`Glossary JSON must be an array of mapping entries (${fileName})`);
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
+    (parsed as Record<string, unknown>).version !== 2 ||
+    !Array.isArray((parsed as Record<string, unknown>).entries)
+  ) {
+    throw new Error(
+      `Glossary JSON must be a v2 object { version: 2, entries, columnTransforms } (${fileName})`,
+    );
   }
+
+  const obj = parsed as Record<string, unknown>;
+  const rawEntries = obj.entries as unknown[];
+  const rawTransforms = Array.isArray(obj.columnTransforms)
+    ? (obj.columnTransforms as unknown[])
+    : [];
+  const version = 2 as const;
 
   const now = Date.now();
   const entries: MappingEntry[] = [];
   const seenPlaceholders = new Set<string>();
 
-  for (let i = 0; i < parsed.length; i += 1) {
-    const item = parsed[i];
+  for (let i = 0; i < rawEntries.length; i += 1) {
+    const item = rawEntries[i];
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     if (typeof rec.placeholder !== 'string' || typeof rec.original !== 'string') continue;
@@ -188,13 +204,35 @@ export function parseImportedGlossaryJson(rawJson: string, fileName: string): Im
     });
   }
 
-  if (entries.length === 0) {
-    throw new Error(`No valid mapping entries found in ${fileName}`);
+  const columnTransforms = rawTransforms
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((rec, idx) => {
+      const kind: 'affine_number' | 'date_shift' | null =
+        rec.kind === 'affine_number' || rec.kind === 'date_shift' ? rec.kind : null;
+      if (!kind || typeof rec.semanticHeader !== 'string') return null;
+      return {
+        id: typeof rec.id === 'string' && rec.id ? rec.id : `tx-${now}-${idx}`,
+        semanticHeader: rec.semanticHeader,
+        sheetName: typeof rec.sheetName === 'string' ? rec.sheetName : '',
+        colIndex: typeof rec.colIndex === 'number' ? rec.colIndex : 0,
+        kind,
+        ...(typeof rec.a === 'number' ? { a: rec.a } : {}),
+        ...(typeof rec.b === 'number' ? { b: rec.b } : {}),
+        ...(typeof rec.decimals === 'number' ? { decimals: rec.decimals } : {}),
+        ...(typeof rec.deltaDays === 'number' ? { deltaDays: rec.deltaDays } : {}),
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
+  if (entries.length === 0 && columnTransforms.length === 0) {
+    throw new Error(`No valid mapping entries or column transforms found in ${fileName}`);
   }
 
   return {
     fileName,
+    version,
     entries,
+    ...(columnTransforms.length > 0 ? { columnTransforms } : {}),
     importedAt: now,
   };
 }

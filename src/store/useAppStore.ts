@@ -1,11 +1,11 @@
 import { create } from 'zustand';
 import { projectSpansAcrossEdit } from '@/engine/merger';
+import { getDocumentFileKind } from '@/engine/documents/textDocumentProcessor';
 import type {
   ActiveView,
   DocxBatchItem,
   EntityCategory,
   InputMode,
-  LoadedFileMeta,
   Locale,
   ManualMark,
   ModelLoadStatus,
@@ -26,16 +26,15 @@ interface AppState {
   inputMode: InputMode;
   sourceText: string;
   isDemoContent: boolean;
-  loadedFile: LoadedFileMeta | null;
   spans: RedactionSpan[];
   manualMarks: ManualMark[];
   /** Preserves per-occurrence keep/redact overrides across text edits: `${original}::${occIdx}` */
   disabledOccurrences: Record<string, boolean>;
-  /** Preserves custom placeholder renames per normalizedKey (shared across text & docx batch) */
+  /** Preserves custom placeholder renames per normalizedKey (shared across text & document batch) */
   customPlaceholders: Record<string, string>;
   focusedSpanId: string | null;
 
-  // Multi-document .docx batch state
+  // Unified document batch state (.docx / .md / .txt)
   docxBatch: DocxBatchItem[];
   activeDocxId: string | null;
   includeExportGlossary: boolean;
@@ -47,8 +46,8 @@ interface AppState {
   setModelStatus: (status: ModelLoadStatus) => void;
   bumpNerRevision: () => void;
 
+  setInputMode: (mode: InputMode) => void;
   setSourceText: (text: string, isDemo?: boolean) => void;
-  setLoadedFile: (file: LoadedFileMeta | null, extractedText?: string) => void;
   addDocxFiles: (files: Array<{ name: string; size: number; buffer: ArrayBuffer }>) => string[];
   updateDocxItem: (id: string, patch: Partial<DocxBatchItem>) => void;
   setActiveDocxId: (id: string) => void;
@@ -130,7 +129,6 @@ export const useAppStore = create<AppState>((set) => ({
   inputMode: 'text',
   sourceText: '',
   isDemoContent: false,
-  loadedFile: null,
   spans: [],
   manualMarks: [],
   disabledOccurrences: {},
@@ -147,6 +145,7 @@ export const useAppStore = create<AppState>((set) => ({
   setPrivacyModalOpen: (privacyModalOpen) => set({ privacyModalOpen }),
   setModelStatus: (modelStatus) => set({ modelStatus }),
   bumpNerRevision: () => set((s) => ({ nerRevision: s.nerRevision + 1 })),
+  setInputMode: (inputMode) => set({ inputMode }),
 
   setSourceText: (sourceText, isDemo = false) =>
     set((state) => {
@@ -161,26 +160,11 @@ export const useAppStore = create<AppState>((set) => ({
         inputMode: 'text',
         sourceText,
         isDemoContent: isDemo,
-        loadedFile: null,
         docxBatch: [],
         activeDocxId: null,
         spans: nextSpans,
         focusedSpanId: null,
       };
-    }),
-
-  setLoadedFile: (loadedFile, extractedText = '') =>
-    set({
-      inputMode: loadedFile ? 'file' : 'text',
-      loadedFile,
-      docxBatch: [],
-      activeDocxId: null,
-      sourceText: extractedText,
-      isDemoContent: false,
-      manualMarks: [],
-      disabledOccurrences: {},
-      customPlaceholders: {},
-      focusedSpanId: null,
     }),
 
   addDocxFiles: (files) => {
@@ -196,10 +180,12 @@ export const useAppStore = create<AppState>((set) => ({
         return {
           id,
           name: uniqueName,
+          kind: getDocumentFileKind(file.name) ?? 'docx',
           size: file.size,
           buffer: file.buffer,
           status: 'parsing',
           parsed: null,
+          textParsed: null,
           spans: [],
           manualMarks: [],
           disabledOccurrences: {},
@@ -216,7 +202,6 @@ export const useAppStore = create<AppState>((set) => ({
         inputMode: 'docx_batch',
         sourceText: '',
         isDemoContent: false,
-        loadedFile: null,
         spans: [],
         manualMarks: [],
         disabledOccurrences: {},
@@ -348,7 +333,6 @@ export const useAppStore = create<AppState>((set) => ({
       inputMode: 'text',
       sourceText: '',
       isDemoContent: false,
-      loadedFile: null,
       docxBatch: [],
       activeDocxId: null,
       spans: [],

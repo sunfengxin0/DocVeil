@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { SourcePane } from '@/components/workbench/SourcePane';
+import { DocxBatchSidebar } from '@/components/workbench/DocxBatchSidebar';
 import { ReviewPane } from '@/components/workbench/ReviewPane';
+import { SpreadsheetWorkbench } from '@/components/workbench/SpreadsheetWorkbench';
 import { useAppStore } from '@/store/useAppStore';
 import { useRulesStore } from '@/store/useRulesStore';
 import { useMappingStore } from '@/store/useMappingStore';
@@ -12,6 +14,12 @@ import {
   toRedactionSpans,
 } from '@/engine/merger';
 import { mapSpansToSegments, parseDocx } from '@/engine/documents/docxProcessor';
+import {
+  getBatchItemSourceText,
+  isDocumentBatchItemReady,
+  parseTextDocument,
+  resolveItemKind,
+} from '@/engine/documents/textDocumentProcessor';
 import { expandManualMarks } from '@/engine/documents/manualMarks';
 import { getEngineWorker } from '@/workers/workerClient';
 import type { EntityCategory, RedactionSpan } from '@/types';
@@ -56,7 +64,7 @@ export function WorkbenchPage() {
   >(new Map());
   const parsingIdsRef = useRef<Set<string>>(new Set());
 
-  // 1. Parse newly added .docx files in the batch
+  // 1. Parse newly added documents (.docx / .md / .txt) in the batch
   useEffect(() => {
     if (inputMode !== 'docx_batch') return;
 
@@ -68,17 +76,23 @@ export function WorkbenchPage() {
     for (const item of pending) {
       parsingIdsRef.current.add(item.id);
       void (async () => {
+        const kind = resolveItemKind(item);
         try {
-          const parsed = await parseDocx(item.buffer.slice(0));
-          updateDocxItem(item.id, { parsed, status: 'detecting' });
+          if (kind === 'docx') {
+            const parsed = await parseDocx(item.buffer.slice(0));
+            updateDocxItem(item.id, { parsed, textParsed: null, status: 'detecting' });
+          } else {
+            const textParsed = parseTextDocument(item.buffer.slice(0), kind);
+            updateDocxItem(item.id, { parsed: null, textParsed, status: 'detecting' });
+          }
         } catch (err) {
-          console.error('[DocVeil] Failed to parse .docx:', item.name, err);
+          console.error(`[DocVeil] Failed to parse .${kind}:`, item.name, err);
           updateDocxItem(item.id, {
             status: 'error',
             errorMessage:
               locale === 'zh'
                 ? '文档解析失败：请确认文件未损坏且未加密。'
-                : 'Failed to parse .docx: please ensure the file is valid and unencrypted.',
+                : 'Failed to parse document: please ensure the file is valid and unencrypted.',
           });
         } finally {
           parsingIdsRef.current.delete(item.id);
@@ -87,11 +101,11 @@ export function WorkbenchPage() {
     }
   }, [inputMode, docxBatch, locale, updateDocxItem]);
 
-  // 2. Multi-document .docx batch detection + shared placeholder allocation
+  // 2. Unified document batch detection + shared placeholder allocation
   const batchSignature = docxBatch
     .map(
       (item) =>
-        `${item.id}:${item.status}:${item.parsed ? item.parsed.extractedText.length : 0}:${item.manualMarks.length}:${Object.keys(item.disabledOccurrences).length}`,
+        `${item.id}:${item.status}:${getBatchItemSourceText(item).length}:${item.manualMarks.length}:${Object.keys(item.disabledOccurrences).length}`,
     )
     .join('|');
 
@@ -104,7 +118,7 @@ export function WorkbenchPage() {
       if (!activeIds.has(cachedId)) docxNerCacheRef.current.delete(cachedId);
     }
 
-    const parsedItems = currentBatch.filter((i) => i.parsed !== null && i.status !== 'error');
+    const parsedItems = currentBatch.filter((i) => isDocumentBatchItemReady(i));
     if (parsedItems.length === 0) return;
 
     let cancelled = false;
@@ -126,8 +140,8 @@ export function WorkbenchPage() {
       const draftCounters: Partial<Record<EntityCategory, number>> = {};
 
       for (const item of latestBatch) {
-        if (!item.parsed || item.status === 'error') continue;
-        const text = item.parsed.extractedText;
+        if (!isDocumentBatchItemReady(item)) continue;
+        const text = getBatchItemSourceText(item);
 
         const fastHits = runRuleEngine(text, {
           enabledRules,
@@ -161,12 +175,12 @@ export function WorkbenchPage() {
           );
         });
 
-        // Attach blockIndex & segmentId location metadata and re-apply disabled overrides
-        const spanToSeg = mapSpansToSegments(item.parsed.segments, baseSpans);
+        // Attach blockIndex & segmentId location metadata (for .docx) and re-apply disabled overrides
+        const spanToSeg = item.parsed ? mapSpansToSegments(item.parsed.segments, baseSpans) : null;
         const occCounts = new Map<string, number>();
 
         const finalSpans: RedactionSpan[] = baseSpans.map((sp) => {
-          const seg = spanToSeg.get(sp.id);
+          const seg = spanToSeg?.get(sp.id);
           const idx = occCounts.get(sp.original) ?? 0;
           occCounts.set(sp.original, idx + 1);
           const occKey = `${sp.original}::${idx}`;
@@ -203,7 +217,7 @@ export function WorkbenchPage() {
           if (cancelled || !ready) return;
 
           for (const item of parsedItems) {
-            if (cancelled || !item.parsed) return;
+            if (cancelled || !isDocumentBatchItemReady(item)) return;
             const cached = docxNerCacheRef.current.get(item.id);
             const stale =
               !cached ||
@@ -215,7 +229,7 @@ export function WorkbenchPage() {
             if (!stale) continue;
 
             const combined = await worker.analyzeText(
-              item.parsed.extractedText,
+              getBatchItemSourceText(item),
               { enabledRules, whitelist, customTerms },
               true,
             );
@@ -254,7 +268,7 @@ export function WorkbenchPage() {
 
   // 3. Single text / non-docx file detection pipeline
   useEffect(() => {
-    if (inputMode === 'docx_batch') return;
+    if (inputMode === 'docx_batch' || inputMode === 'spreadsheet_batch') return;
 
     if (!sourceText.trim()) {
       prevNerRef.current = { text: '', hits: [] };
@@ -392,6 +406,19 @@ export function WorkbenchPage() {
     allocateDraftPlaceholder,
     setSpans,
   ]);
+
+  if (inputMode === 'spreadsheet_batch') {
+    return <SpreadsheetWorkbench />;
+  }
+
+  if (inputMode === 'docx_batch') {
+    return (
+      <div className="grid h-full grid-cols-1 lg:grid-cols-[268px_minmax(0,1fr)]">
+        <DocxBatchSidebar />
+        <ReviewPane />
+      </div>
+    );
+  }
 
   return (
     <div className="grid h-full grid-cols-1 lg:grid-cols-2">

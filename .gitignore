@@ -6,3 +6,4 @@ dist/
 *.onnx
 *.onnx_data
 .DS_Store
+tsconfig.tsbuildinfo

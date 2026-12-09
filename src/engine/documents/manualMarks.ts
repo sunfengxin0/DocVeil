@@ -93,7 +93,8 @@ export function expandManualMarks(
 ): RawDetection[] {
   const detections: RawDetection[] = [];
 
-  for (const mark of manualMarks) {
+  for (let markIdx = 0; markIdx < manualMarks.length; markIdx += 1) {
+    const mark = manualMarks[markIdx];
     if (!mark.text) continue;
 
     if (mark.applyAll) {
@@ -105,6 +106,7 @@ export function expandManualMarks(
           original: mark.text,
           category: mark.category,
           source: 'manual',
+          manualOrder: markIdx,
         });
         idx = text.indexOf(mark.text, idx + mark.text.length);
       }
@@ -122,6 +124,7 @@ export function expandManualMarks(
         original: mark.text,
         category: mark.category,
         source: 'manual',
+        manualOrder: markIdx,
       });
       continue;
     }
@@ -161,6 +164,7 @@ export function expandManualMarks(
           original: mark.text,
           category: mark.category,
           source: 'manual',
+          manualOrder: markIdx,
         });
       }
     }

@@ -176,7 +176,8 @@ function buildSpansForDoc(parsedText: string) {
   const raw = runRuleEngine(parsedText, {
     enabledRules: allRulesEnabled(),
     whitelist: [],
-    customTerms: [],
+    // Organization is NER-only in patterns.ts; pass customTerms to simulate a textbox entity hit
+    customTerms: ['星辰科技有限公司'],
   });
   const resolved = resolveConflicts(raw, new Set());
   const counters: Partial<Record<EntityCategory, number>> = {};
@@ -323,7 +324,12 @@ describe('OOXML parser, lossless writeback, and export bundle', () => {
 
     const glossaryJsonText = await archive.file('导出词表.json')?.async('string');
     expect(glossaryJsonText).toBeDefined();
-    const entries = JSON.parse(glossaryJsonText!) as MappingEntry[];
+    const glossaryV2 = JSON.parse(glossaryJsonText!) as {
+      version: number;
+      entries: MappingEntry[];
+    };
+    expect(glossaryV2.version).toBe(2);
+    const entries = glossaryV2.entries;
     expect(entries.length).toBeGreaterThan(0);
 
     // Must be directly compatible with restore scanner

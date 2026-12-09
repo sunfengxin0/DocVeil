@@ -8,6 +8,8 @@ export interface RawDetection {
   original: string;
   category: EntityCategory;
   source: DetectionSource;
+  /** Monotonic creation index for manual marks so newer manual re-selections override older overlapping ones. */
+  manualOrder?: number;
 }
 
 export interface RuleEngineOptions {

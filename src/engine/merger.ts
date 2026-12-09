@@ -24,6 +24,10 @@ export function resolveConflicts(
   const sorted = [...filtered].sort((a, b) => {
     const prioDiff = SOURCE_PRIORITY[b.source] - SOURCE_PRIORITY[a.source];
     if (prioDiff !== 0) return prioDiff;
+    if (a.source === 'manual' && b.source === 'manual') {
+      const orderDiff = (b.manualOrder ?? 0) - (a.manualOrder ?? 0);
+      if (orderDiff !== 0) return orderDiff;
+    }
     const lenDiff = b.end - b.start - (a.end - a.start);
     if (lenDiff !== 0) return lenDiff;
     return a.start - b.start;

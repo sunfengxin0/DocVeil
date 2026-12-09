@@ -1,0 +1,524 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Archive,
+  Download,
+  FileSpreadsheet,
+  Loader2,
+  Plus,
+  Search,
+  Table2,
+  X,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { VirtualizedSheetTable } from '@/components/spreadsheet/VirtualizedSheetTable';
+import {
+  analyzeSpreadsheetRestore,
+  restoreSpreadsheetPreviewRows,
+} from '@/engine/documents/spreadsheetEngine';
+import {
+  createRestoredSpreadsheetExportBundle,
+  triggerBrowserDownload,
+} from '@/engine/documents/exportBundle';
+import type { EffectiveRestoreEntry } from '@/engine/restore';
+import { getCategoryLabel } from '@/i18n/messages';
+import { selectActiveRestoreSpreadsheet, useRestoreStore } from '@/store/useRestoreStore';
+import { cn } from '@/lib/utils';
+import type { EntityCategory, Locale } from '@/types';
+
+interface SpreadsheetRestoreWorkspaceProps {
+  effectiveEntries: EffectiveRestoreEntry[];
+  locale: Locale;
+  onAddMoreFiles: () => void;
+  onNotice: (msg: string) => void;
+}
+
+export function SpreadsheetRestoreWorkspace({
+  effectiveEntries,
+  locale,
+  onAddMoreFiles,
+  onNotice,
+}: SpreadsheetRestoreWorkspaceProps) {
+  const {
+    mode,
+    spreadsheetBatch,
+    activeSpreadsheetId,
+    importedGlossary,
+    fullwidthCompat,
+    highlightRestored,
+    disabledPlaceholders,
+    disabledCategories,
+    disabledColumns,
+    disabledTransformIds,
+    transformBindings,
+    setActiveSpreadsheetId,
+    setSpreadsheetSheetIndex,
+    removeSpreadsheetFile,
+    togglePlaceholderDisabled,
+    toggleCategoryDisabled,
+    toggleColumnDisabled,
+    toggleTransformDisabled,
+    setTransformBinding,
+  } = useRestoreStore();
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [onlyUnmatched, setOnlyUnmatched] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+
+  const activeItem = useMemo(
+    () => selectActiveRestoreSpreadsheet({ mode, spreadsheetBatch, activeSpreadsheetId }),
+    [mode, spreadsheetBatch, activeSpreadsheetId],
+  );
+
+  const columnTransforms = importedGlossary?.columnTransforms ?? [];
+
+  const restoreOptions = useMemo(
+    () => ({
+      entries: effectiveEntries,
+      columnTransforms,
+      disabledPlaceholders,
+      disabledCategories,
+      disabledColumns,
+      disabledTransformIds,
+      transformBindings,
+      fullwidthCompat,
+    }),
+    [
+      effectiveEntries,
+      columnTransforms,
+      disabledPlaceholders,
+      disabledCategories,
+      disabledColumns,
+      disabledTransformIds,
+      transformBindings,
+      fullwidthCompat,
+    ],
+  );
+
+  const analysis = useMemo(() => {
+    if (!activeItem?.parsed || activeItem.status !== 'ready') return null;
+    return analyzeSpreadsheetRestore(activeItem.parsed, restoreOptions);
+  }, [activeItem, restoreOptions]);
+
+  const restoredSheets = useMemo(() => {
+    if (!activeItem?.parsed || activeItem.status !== 'ready') return null;
+    return restoreSpreadsheetPreviewRows(activeItem.parsed, restoreOptions);
+  }, [activeItem, restoreOptions]);
+
+  const activeSheet = activeItem?.parsed?.sheets[activeItem.activeSheetIndex] ?? activeItem?.parsed?.sheets[0] ?? null;
+  const activeRestored = restoredSheets?.[activeItem?.activeSheetIndex ?? 0] ?? restoredSheets?.[0] ?? null;
+
+  const filteredPlaceholders = useMemo(() => {
+    if (!analysis) return [];
+    const q = searchQuery.trim().toLowerCase();
+    const list: Array<{
+      placeholder: string;
+      original: string | null;
+      matched: boolean;
+      count: number;
+      category: EntityCategory;
+    }> = [];
+    for (const g of analysis.categoryGroups) {
+      for (const p of g.placeholders) {
+        if (onlyUnmatched && p.matched) continue;
+        if (
+          q &&
+          !p.placeholder.toLowerCase().includes(q) &&
+          !(p.original?.toLowerCase().includes(q) ?? false)
+        ) {
+          continue;
+        }
+        list.push({ ...p, category: g.category });
+        if (list.length >= 100) return list;
+      }
+    }
+    return list;
+  }, [analysis, searchQuery, onlyUnmatched]);
+
+  const readyItems = useMemo(
+    () => spreadsheetBatch.filter((i) => i.status === 'ready' && i.parsed !== null),
+    [spreadsheetBatch],
+  );
+
+  const handleExport = async (targets: typeof readyItems) => {
+    if (targets.length === 0 || isExporting) return;
+    setIsExporting(true);
+    try {
+      const bundle = await createRestoredSpreadsheetExportBundle(
+        targets.map((i) => ({ name: i.name, buffer: i.buffer })),
+        { ...restoreOptions, locale },
+      );
+      triggerBrowserDownload(bundle.blob, bundle.filename);
+    } catch (err) {
+      onNotice(
+        err instanceof Error
+          ? err.message
+          : locale === 'zh'
+            ? '导出还原表格失败'
+            : 'Failed to export restored spreadsheet',
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  return (
+    <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)]">
+      {/* Left aggregated control panel (handles 100k+ entries without DOM freeze) */}
+      <div className="flex min-h-0 flex-col border-b border-border bg-card lg:border-r lg:border-b-0">
+        {/* File tab strip */}
+        <div className="flex items-center gap-1.5 overflow-x-auto border-b border-border bg-muted/40 px-3 py-1.5">
+          {spreadsheetBatch.map((item) => {
+            const isActive = item.id === activeItem?.id;
+            return (
+              <div
+                key={item.id}
+                onClick={() => setActiveSpreadsheetId(item.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setActiveSpreadsheetId(item.id);
+                  }
+                }}
+                className={cn(
+                  'flex max-w-[200px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[13px]',
+                  isActive
+                    ? 'border-primary/40 bg-card font-medium text-foreground'
+                    : 'border-transparent text-muted-foreground hover:bg-card/70',
+                )}
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <span className="truncate" title={item.name}>
+                  {item.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeSpreadsheetFile(item.id);
+                  }}
+                  className="ml-0.5 text-muted-foreground hover:text-destructive"
+                  aria-label="Remove"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
+          <Button type="button" variant="ghost" size="xs" onClick={onAddMoreFiles}>
+            <Plus className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+
+        {/* Scrollable aggregated controls */}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-[13px]">
+          {/* 1. Format-Preserving Transforms (v2 glossary) with manual column rebinding */}
+          {columnTransforms.length > 0 && activeItem?.parsed && (
+            <div className="space-y-2 rounded-md border border-primary/20 bg-primary/5 p-2.5">
+              <h3 className="font-medium text-foreground">
+                {locale === 'zh'
+                  ? `格式保留变换列（${columnTransforms.length}）`
+                  : `Format-Preserving Columns (${columnTransforms.length})`}
+              </h3>
+              {columnTransforms.map((tx) => {
+                const binding = analysis?.matchedTransformBindings[tx.id] ?? null;
+                const enabled = !disabledTransformIds[tx.id];
+                const currentVal = binding ? `${binding.sheetName}::${binding.colIndex}` : '';
+                return (
+                  <div key={tx.id} className="space-y-1 rounded border border-border bg-card p-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+                        <Checkbox
+                          checked={enabled}
+                          onCheckedChange={() => toggleTransformDisabled(tx.id)}
+                        />
+                        <span className="truncate">{tx.semanticHeader}</span>
+                      </label>
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[13px] text-muted-foreground">
+                        {tx.kind === 'affine_number'
+                          ? locale === 'zh'
+                            ? '数值逆算'
+                            : 'Affine'
+                          : locale === 'zh'
+                            ? '日期回调'
+                            : 'Date Shift'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 pl-5">
+                      <span className="shrink-0 text-[13px] text-muted-foreground">
+                        {locale === 'zh' ? '绑定目标列：' : 'Target Col:'}
+                      </span>
+                      <select
+                        value={currentVal}
+                        onChange={(e) => {
+                          const [sheetName, colStr] = e.target.value.split('::');
+                          if (sheetName !== undefined && colStr !== undefined) {
+                            setTransformBinding(tx.id, {
+                              sheetName,
+                              colIndex: parseInt(colStr, 10),
+                            });
+                          }
+                        }}
+                        className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-1.5 text-[13px]"
+                      >
+                        <option value="">
+                          {locale === 'zh' ? '-- 未匹配，请手动指定 --' : '-- Unmatched, select col --'}
+                        </option>
+                        {activeItem.parsed?.sheets.flatMap((s) =>
+                          s.columns.map((c) => (
+                            <option
+                              key={`${s.name}::${c.colIndex}`}
+                              value={`${s.name}::${c.colIndex}`}
+                            >
+                              {s.name} / {c.semanticHeader}
+                            </option>
+                          )),
+                        )}
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* 2. Aggregated by Category */}
+          {analysis && analysis.categoryGroups.length > 0 && (
+            <div className="space-y-1.5">
+              <h3 className="font-medium text-foreground">
+                {locale === 'zh' ? '按类别聚合勾选' : 'Restore by Category'}
+              </h3>
+              <div className="space-y-1">
+                {analysis.categoryGroups.map((group) => (
+                  <label
+                    key={group.category}
+                    className="flex cursor-pointer items-center justify-between rounded border border-border px-2.5 py-1.5 hover:bg-muted/40"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Checkbox
+                        checked={!disabledCategories[group.category]}
+                        onCheckedChange={() => toggleCategoryDisabled(group.category)}
+                      />
+                      <span>{getCategoryLabel(group.category, locale)}</span>
+                    </span>
+                    <span className="font-mono text-[13px] text-muted-foreground tabular-nums">
+                      {group.placeholderCount.toLocaleString()} 项 · ×{group.occurrenceCount.toLocaleString()}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 3. Aggregated by Column */}
+          {analysis && analysis.columnSummaries.length > 0 && (
+            <div className="space-y-1.5">
+              <h3 className="font-medium text-foreground">
+                {locale === 'zh' ? '按列聚合勾选' : 'Restore by Column'}
+              </h3>
+              <div className="space-y-1">
+                {analysis.columnSummaries.map((cs) => {
+                  const colKey = `${cs.sheetName}::${cs.colIndex}`;
+                  return (
+                    <label
+                      key={colKey}
+                      className="flex cursor-pointer items-center justify-between rounded border border-border px-2.5 py-1.5 hover:bg-muted/40"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Checkbox
+                          checked={!disabledColumns[colKey]}
+                          onCheckedChange={() => toggleColumnDisabled(colKey)}
+                        />
+                        <span className="truncate">
+                          {cs.sheetName} / {cs.semanticHeader}
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[13px] text-muted-foreground tabular-nums">
+                        {cs.matchedCount.toLocaleString()}
+                        {cs.unmatchedCount > 0 && (
+                          <span className="ml-1 text-warning">
+                            (+{cs.unmatchedCount} 未匹配)
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 4. Search & locate individual / unmatched placeholders (capped at 100 rendered) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="font-medium text-foreground">
+                {locale === 'zh' ? '搜索定位代号' : 'Search Placeholders'}
+              </h3>
+              <label className="flex cursor-pointer items-center gap-1 text-[13px] text-muted-foreground">
+                <Checkbox
+                  checked={onlyUnmatched}
+                  onCheckedChange={(v) => setOnlyUnmatched(Boolean(v))}
+                />
+                <span>{locale === 'zh' ? '仅看未匹配' : 'Unmatched only'}</span>
+              </label>
+            </div>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-muted-foreground" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={locale === 'zh' ? '搜索代号或原文...' : 'Filter placeholder or original...'}
+                className="h-8 pl-8 text-[13px]"
+              />
+            </div>
+
+            <div className="max-h-60 divide-y divide-border overflow-y-auto rounded border border-border">
+              {filteredPlaceholders.length === 0 ? (
+                <p className="p-3 text-center text-[13px] text-muted-foreground">
+                  {locale === 'zh' ? '无匹配条目' : 'No matching items'}
+                </p>
+              ) : (
+                filteredPlaceholders.map((p) => (
+                  <div
+                    key={p.placeholder}
+                    className={cn(
+                      'flex items-center justify-between gap-2 px-2.5 py-1.5 text-[13px]',
+                      !p.matched && 'bg-warning-subtle/50',
+                    )}
+                  >
+                    <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5">
+                      <Checkbox
+                        disabled={!p.matched}
+                        checked={p.matched && !disabledPlaceholders[p.placeholder]}
+                        onCheckedChange={() => togglePlaceholderDisabled(p.placeholder)}
+                      />
+                      <span className="shrink-0 font-mono text-[13px] font-medium">
+                        {p.placeholder}
+                      </span>
+                      <span className="truncate text-muted-foreground">
+                        {p.matched ? p.original : locale === 'zh' ? '未匹配' : 'Unmatched'}
+                      </span>
+                      {!p.matched && <AlertTriangle className="h-3 w-3 shrink-0 text-warning" />}
+                    </label>
+                    <span className="shrink-0 font-mono text-[13px] text-muted-foreground">
+                      ×{p.count}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Right virtualized restored preview + export bar */}
+      <div className="flex min-h-0 flex-col bg-background">
+        {activeItem?.parsed && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5 text-[13px]">
+            <div className="flex items-center gap-1 overflow-x-auto">
+              {activeItem.parsed.sheets.map((s, idx) => (
+                <button
+                  key={`${s.name}-${idx}`}
+                  type="button"
+                  onClick={() => setSpreadsheetSheetIndex(activeItem.id, idx)}
+                  className={cn(
+                    'flex items-center gap-1 rounded px-2 py-1 text-[13px]',
+                    idx === activeItem.activeSheetIndex
+                      ? 'bg-primary/10 font-medium text-primary'
+                      : 'text-muted-foreground hover:bg-muted',
+                  )}
+                >
+                  <Table2 className="h-3.5 w-3.5" />
+                  <span>{s.name}</span>
+                </button>
+              ))}
+            </div>
+            <span className="shrink-0 font-mono text-[13px] text-muted-foreground tabular-nums">
+              {analysis
+                ? `${analysis.totalMatchedOccurrences.toLocaleString()} / ${(analysis.totalMatchedOccurrences + analysis.totalUnmatchedOccurrences).toLocaleString()}`
+                : '0 / 0'}
+            </span>
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1">
+          {activeItem?.status === 'parsing' ? (
+            <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              <span>{locale === 'zh' ? '正在解析表格...' : 'Parsing spreadsheet...'}</span>
+            </div>
+          ) : activeItem?.status === 'error' ? (
+            <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-destructive">
+              <AlertCircle className="h-6 w-6" />
+              <p className="font-medium">{activeItem.name}</p>
+              <p className="text-[13px] opacity-90">{activeItem.errorMessage}</p>
+            </div>
+          ) : activeSheet && activeRestored ? (
+            <VirtualizedSheetTable
+              rows={activeRestored.rows}
+              compareRows={activeSheet.rows}
+              highlightChanged={highlightRestored}
+              colCount={activeSheet.colCount}
+              headerRegion={activeSheet.headerRegion}
+              columns={activeSheet.columns}
+              locale={locale}
+            />
+          ) : null}
+        </div>
+
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-card px-4 py-2.5">
+          {readyItems.length <= 1 ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled={readyItems.length === 0 || isExporting}
+              onClick={() => void handleExport(readyItems)}
+            >
+              {isExporting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              {locale === 'zh' ? '导出还原表格' : 'Export Restored'}
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!activeItem || activeItem.status !== 'ready' || isExporting}
+                onClick={() => {
+                  if (activeItem && activeItem.status === 'ready') {
+                    void handleExport([activeItem]);
+                  }
+                }}
+              >
+                <Download className="h-3.5 w-3.5" />
+                {locale === 'zh' ? '导出当前表格' : 'Export Current'}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={readyItems.length === 0 || isExporting}
+                onClick={() => void handleExport(readyItems)}
+              >
+                {isExporting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Archive className="h-3.5 w-3.5" />
+                )}
+                {locale === 'zh' ? `全部打包导出 (${readyItems.length})` : `Export All ZIP (${readyItems.length})`}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

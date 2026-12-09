@@ -268,6 +268,12 @@ export const RULE_GROUP_META: Record<RuleGroupId, { zh: string; en: string }> = 
   },
 };
 
+export function getCategoryLabel(category: EntityCategory, locale: Locale): string {
+  if (category === 'custom') return locale === 'zh' ? '自定义敏感词' : 'Custom Term';
+  const found = RULE_DEFINITIONS.find((r) => r.key === category);
+  return found ? (locale === 'zh' ? found.zhLabel : found.enLabel) : category;
+}
+
 export function getPlaceholderPrefix(category: EntityCategory, locale: Locale): string {
   if (category === 'custom') {
     return locale === 'zh' ? '敏感词' : 'CUSTOM_';
@@ -292,22 +298,24 @@ export const UI_TEXT = {
     copyRedacted: '复制脱敏文本',
     exportRedacted: '导出脱敏文件',
     reviewView: '对照审核',
+    docxReviewView: '脱敏审阅',
+    layoutPreviewView: '成稿排版预览',
     entitiesView: '敏感词清单',
     footerNotice: '自动识别仅作辅助，发给外部 AI 前请人工复核',
     textareaPlaceholder:
       '粘贴待处理文本，或拖入 .txt / .md / .csv / .docx / .xlsx 文件（全部在浏览器本地处理，不上传服务器）',
     restorePlaceholder:
-      '粘贴包含代号（如 [人名1] 或 [PERSON_1]）的 AI 回复，或拖入 .docx 文档 / .json 导入词表...',
+      '粘贴包含代号（如 [人名1] 或 [PERSON_1]）的 AI 回复，或拖入 .docx / .md / .txt / .xlsx / .csv 文档或 .json 词表...',
     copyRestored: '复制还原文本',
     exportRestored: '导出还原文档',
     exportCurrentDocx: '仅导出当前文档',
     exportAllDocxZip: '导出全部文档',
-    importRestoreFiles: '导入 Word / 词表',
+    importRestoreFiles: '导入文档 / 表格 / 词表',
     importGlossary: '导入词表',
     importedGlossaryBadge: '导入词表',
     clearImportedGlossary: '卸载导入词表',
     backToTextRestore: '返回文本还原',
-    addMoreDocx: '追加 Word',
+    addMoreDocx: '追加文档',
     fullwidthCompat: '兼容全角【代号】',
     highlightRestored: '高亮还原词',
     restorePreviewTitle: '还原预览',
@@ -325,9 +333,12 @@ export const UI_TEXT = {
     restoreNoPlaceholders: '当前文档尚未检测到可还原代号',
     restoreTextNoPlaceholders: '尚未检测到可还原代号',
     restoreEmptyPreview: '还原后的完整内容将在此实时预览...',
-    restoreParsingDocx: '正在解析 Word 文档...',
-    restoreReplaceTitle: '切换为 Word 还原模式？',
-    restoreReplaceDesc: '导入 {count} 份 Word 文档将进入 Word 批量还原模式（当前文本框内容将被清空）。',
+    restoreParsingDocx: '正在解析文档...',
+    restoreReplaceTitle: '切换为文档还原模式？',
+    restoreReplaceDesc: '导入 {count} 份文档将进入文档批量还原模式（当前文本框内容将被清空）。',
+    restoreReplaceSpreadsheetTitle: '切换为表格还原模式？',
+    restoreReplaceSpreadsheetDesc:
+      '导入 {count} 份表格文件将进入表格批量还原模式（当前文本框内容将被清空）。',
     restoreReplaceConfirm: '确认切换',
     restoreCancel: '取消',
     modelReady: '语义模型已就绪',
@@ -354,22 +365,24 @@ export const UI_TEXT = {
     copyRedacted: 'Copy Redacted',
     exportRedacted: 'Export Redacted File',
     reviewView: 'Review',
+    docxReviewView: 'Review',
+    layoutPreviewView: 'Layout Preview',
     entitiesView: 'Entities',
     footerNotice: 'Auto-detection is assistive only. Please review before sharing with AI.',
     textareaPlaceholder:
       'Paste text or drop .txt / .md / .csv / .docx / .xlsx files here (100% processed locally in your browser)',
     restorePlaceholder:
-      'Paste an AI response containing placeholders (e.g. [PERSON_1] or [人名1]), or drop .docx files / .json glossary...',
+      'Paste an AI response containing placeholders (e.g. [PERSON_1] or [人名1]), or drop .docx / .md / .txt / .xlsx / .csv files or .json glossary...',
     copyRestored: 'Copy Restored',
-    exportRestored: 'Export Restored .docx',
+    exportRestored: 'Export Restored Doc',
     exportCurrentDocx: 'Export Current Only',
     exportAllDocxZip: 'Export All (.zip)',
-    importRestoreFiles: 'Import .docx / Glossary',
+    importRestoreFiles: 'Import Docs / Sheets / Glossary',
     importGlossary: 'Import Glossary',
     importedGlossaryBadge: 'Imported Glossary',
     clearImportedGlossary: 'Unload glossary',
     backToTextRestore: 'Back to Text',
-    addMoreDocx: 'Add .docx',
+    addMoreDocx: 'Add Docs',
     fullwidthCompat: 'Match fullwidth 【tags】',
     highlightRestored: 'Highlight restored',
     restorePreviewTitle: 'Restored preview',
@@ -387,10 +400,13 @@ export const UI_TEXT = {
     restoreNoPlaceholders: 'No restorable placeholders detected in this document',
     restoreTextNoPlaceholders: 'No placeholders detected yet',
     restoreEmptyPreview: 'Restored text preview will appear here...',
-    restoreParsingDocx: 'Parsing Word document...',
-    restoreReplaceTitle: 'Switch to Word restore mode?',
+    restoreParsingDocx: 'Parsing document...',
+    restoreReplaceTitle: 'Switch to document restore mode?',
     restoreReplaceDesc:
-      'Importing {count} Word document(s) will enter Word batch restore mode and clear the current text box.',
+      'Importing {count} document(s) will enter document batch restore mode and clear the current text box.',
+    restoreReplaceSpreadsheetTitle: 'Switch to spreadsheet restore mode?',
+    restoreReplaceSpreadsheetDesc:
+      'Importing {count} spreadsheet file(s) will enter spreadsheet batch restore mode and clear the current text box.',
     restoreReplaceConfirm: 'Switch',
     restoreCancel: 'Cancel',
     modelReady: 'Local NER model ready',

@@ -1,5 +1,7 @@
 # 0001. 双栏 .docx 渲染架构与 Shadow DOM 样式隔离
 
+> **Superseded by [ADR-0003](./0003-single-pane-docx-review-and-on-demand-preview.md)**：Word 批次模式已演进为「左侧窄文件栏 + 单栏审阅 / 按需脱敏成稿排版预览」，仅沿用本文的 Shadow DOM 样式隔离方案（代码重构完成后可删除本文件）。
+
 在脱敏工作台同时支持高保真只读原文预览与高交互脱敏审阅时，左侧采用 `docx-preview` 挂载于 `open` 模式 Shadow DOM 内进行只读渲染，右侧采用基于 OOXML 提取的语义结构化富文本（React 原生组件）承载脱敏标签与双侧块锚点居中同步滚动，而非双侧均使用 `docx-preview` 或移除 Tailwind CSS。
 
 ## Considered Options

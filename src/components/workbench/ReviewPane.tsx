@@ -5,14 +5,28 @@ import { useMappingStore } from '@/store/useMappingStore';
 import { useRulesStore } from '@/store/useRulesStore';
 import { buildRedactedText } from '@/engine/merger';
 import { createDocxExportBundle, triggerBrowserDownload } from '@/engine/documents/exportBundle';
+import {
+  getBatchItemSourceText,
+  isDocumentBatchItemReady,
+  resolveItemKind,
+} from '@/engine/documents/textDocumentProcessor';
 import { DocxReviewViewer } from '@/components/workbench/DocxReviewViewer';
+import { DocxRedactedPreview } from '@/components/workbench/DocxRedactedPreview';
+import { TextDocumentReviewViewer } from '@/components/workbench/TextDocumentReviewViewer';
+import { TextDocumentPreview } from '@/components/workbench/TextDocumentPreview';
+import { ManualMarkPopover } from '@/components/workbench/ManualMarkPopover';
 import { RedactionPill } from '@/components/workbench/RedactionPill';
+import {
+  extractReviewSelection,
+  type SelectionAnchor,
+} from '@/lib/reviewSelection';
 import {
   emitScrollSync,
   isScrollSyncLockedFor,
+  scrollElementToCenter,
   subscribeScrollSync,
 } from '@/lib/scrollSync';
-import { RULE_DEFINITIONS, UI_TEXT } from '@/i18n/messages';
+import { getCategoryLabel, UI_TEXT } from '@/i18n/messages';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -21,15 +35,16 @@ import { cn } from '@/lib/utils';
 import { getCategoryColor } from '@/lib/categoryColors';
 import type { EntityCategory, RedactionSpan } from '@/types';
 
-function getCategoryLabel(category: EntityCategory, locale: 'zh' | 'en'): string {
-  if (category === 'custom') return locale === 'zh' ? '敏感词' : 'Custom';
-  const found = RULE_DEFINITIONS.find((r) => r.key === category);
-  return found ? (locale === 'zh' ? found.zhLabel : found.enLabel) : category;
-}
-
 interface PopoverPos {
   top: number;
   left: number;
+}
+
+interface ReviewSelectionDraft {
+  text: string;
+  start: number;
+  end: number;
+  anchor: SelectionAnchor;
 }
 
 interface GroupedTerm {
@@ -55,6 +70,7 @@ export function ReviewPane() {
     activeDocxId,
     includeExportGlossary,
     isDemoContent,
+    addManualMark,
     toggleSpanEnabled,
     setAllSameTermEnabled,
     setCategoryEnabledForDoc,
@@ -67,23 +83,27 @@ export function ReviewPane() {
   const addToWhitelist = useRulesStore((s) => s.addToWhitelist);
 
   const activeDocx = selectActiveDocx({ inputMode, docxBatch, activeDocxId });
+  const activeDocKind = activeDocx ? resolveItemKind(activeDocx) : 'docx';
 
   const spans = inputMode === 'docx_batch' ? (activeDocx?.spans ?? []) : singleSpans;
   const activeSourceText =
-    inputMode === 'docx_batch' ? (activeDocx?.parsed?.extractedText ?? '') : sourceText;
+    inputMode === 'docx_batch' ? (activeDocx ? getBatchItemSourceText(activeDocx) : '') : sourceText;
 
-  const [viewMode, setViewMode] = useState<'review' | 'entities'>('review');
+  const [viewMode, setViewMode] = useState<'review' | 'entities' | 'preview'>('review');
   const [selectedCategory, setSelectedCategory] = useState<EntityCategory | 'all'>('all');
   const [editingSpan, setEditingSpan] = useState<RedactionSpan | null>(null);
   const [popoverPos, setPopoverPos] = useState<PopoverPos | null>(null);
   const [customDraft, setCustomDraft] = useState('');
   const [customError, setCustomError] = useState('');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [reviewSelection, setReviewSelection] = useState<ReviewSelectionDraft | null>(null);
+  const [pendingScrollSpanId, setPendingScrollSpanId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; showRestoreLink: boolean } | null>(null);
   const [copiedFlag, setCopiedFlag] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
   const popoverRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const reviewContentRef = useRef<HTMLDivElement>(null);
 
   const t = UI_TEXT[locale];
   const redactedText = useMemo(
@@ -91,13 +111,46 @@ export function ReviewPane() {
     [activeSourceText, spans],
   );
   const activeCount = spans.filter((s) => s.enabled).length;
-  const readyDocxCount = docxBatch.filter((d) => d.parsed !== null && d.status !== 'error').length;
+  const readyDocxCount = docxBatch.filter((d) => isDocumentBatchItemReady(d)).length;
 
-  // Reset category filter if switching documents makes it empty
+  // Reset transient state when switching documents or modes
   useEffect(() => {
     setSelectedCategory('all');
     setEditingSpan(null);
+    setReviewSelection(null);
+    if (inputMode !== 'docx_batch') {
+      setViewMode((cur) => (cur === 'preview' ? 'review' : cur));
+    }
   }, [activeDocxId, inputMode]);
+
+  // Clear review selection when switching view modes or source text changes
+  useEffect(() => {
+    setReviewSelection(null);
+  }, [viewMode, activeSourceText]);
+
+  // Jump to and highlight a specific pill after clicking an entity row in docx_batch mode
+  useEffect(() => {
+    if (viewMode !== 'review' || !pendingScrollSpanId) return;
+    const scrollEl = scrollContainerRef.current;
+    const contentEl = reviewContentRef.current;
+    if (!scrollEl || !contentEl) return;
+
+    const rafId = requestAnimationFrame(() => {
+      const target = contentEl.querySelector(
+        `[data-span-id="${CSS.escape(pendingScrollSpanId)}"]`,
+      ) as HTMLElement | null;
+      if (target) {
+        scrollElementToCenter(scrollEl, target, 'smooth');
+        target.classList.add('ring-2', 'ring-primary', 'ring-offset-1');
+        setTimeout(() => {
+          target.classList.remove('ring-2', 'ring-primary', 'ring-offset-1');
+        }, 1200);
+      }
+      setPendingScrollSpanId(null);
+    });
+
+    return () => cancelAnimationFrame(rafId);
+  }, [viewMode, pendingScrollSpanId]);
 
   // Plain-text mode: listen to scroll ratio from SourcePane <textarea>
   useEffect(() => {
@@ -113,7 +166,7 @@ export function ReviewPane() {
     });
   }, [inputMode, viewMode]);
 
-  // Close popover on Escape or outside click
+  // Close edit popover on Escape or outside click
   useEffect(() => {
     if (!editingSpan) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -158,12 +211,6 @@ export function ReviewPane() {
       if (existing) {
         existing.total += 1;
         if (sp.enabled) existing.enabledCount += 1;
-        if (
-          existing.representative.location?.blockIndex === undefined &&
-          sp.location?.blockIndex !== undefined
-        ) {
-          existing.representative = sp;
-        }
       } else {
         termMap.set(sp.normalizedKey, {
           normalizedKey: sp.normalizedKey,
@@ -182,10 +229,10 @@ export function ReviewPane() {
     }));
   }, [spans, selectedCategory]);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
+  const showToast = (message: string, showRestoreLink = true) => {
+    setToast({ message, showRestoreLink });
     setTimeout(() => {
-      setToastMessage((cur) => (cur === msg ? null : cur));
+      setToast((cur) => (cur?.message === message ? null : cur));
     }, 5000);
   };
 
@@ -225,16 +272,17 @@ export function ReviewPane() {
         : isDemoContent
           ? 'Sample copied (vault unchanged)'
           : 'Copied & vault updated',
+      true,
     );
   };
 
   const handleExportDocx = async (scope: 'all' | 'current') => {
     const targets =
       scope === 'current'
-        ? activeDocx
+        ? activeDocx && isDocumentBatchItemReady(activeDocx)
           ? [activeDocx]
           : []
-        : docxBatch.filter((item) => item.parsed !== null && item.status !== 'error');
+        : docxBatch.filter((item) => isDocumentBatchItemReady(item));
 
     if (targets.length === 0) return;
 
@@ -258,6 +306,7 @@ export function ReviewPane() {
           : result.glossaryCount > 0
             ? `Exported ${result.exportedCount} doc(s) + Export Glossary (${result.glossaryCount} terms)`
             : `Exported ${result.exportedCount} redacted doc(s) & updated vault`,
+        true,
       );
     } catch (err) {
       console.error('[DocVeil] Export .docx failed:', err);
@@ -265,6 +314,7 @@ export function ReviewPane() {
         locale === 'zh'
           ? '导出失败，请检查文档状态后重试'
           : 'Export failed, please retry',
+        false,
       );
     } finally {
       setIsExporting(false);
@@ -272,6 +322,7 @@ export function ReviewPane() {
   };
 
   const openEditor = (span: RedactionSpan, anchorEl: HTMLElement) => {
+    setReviewSelection(null);
     const rect = anchorEl.getBoundingClientRect();
     const margin = 8;
     const vw = window.innerWidth;
@@ -322,6 +373,65 @@ export function ReviewPane() {
     setEditingSpan(null);
   };
 
+  const handleReviewMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (viewMode !== 'review' || !activeSourceText || !reviewContentRef.current) return;
+
+    const result = extractReviewSelection(reviewContentRef.current, activeSourceText, {
+      requireSameSegment: inputMode === 'docx_batch',
+      requireSameInlineGroup: inputMode === 'docx_batch' && activeDocKind === 'md',
+      fallbackClientX: e.clientX,
+      fallbackClientY: e.clientY,
+    });
+
+    if (!result) {
+      setReviewSelection(null);
+      return;
+    }
+
+    if (result.kind === 'cross_segment') {
+      setReviewSelection(null);
+      showToast(
+        locale === 'zh'
+          ? '暂不支持跨段落或跨表格单元格划选'
+          : 'Cross-paragraph or cross-cell selection is not supported',
+        false,
+      );
+      return;
+    }
+
+    if (result.kind === 'cross_syntax') {
+      setReviewSelection(null);
+      showToast(
+        locale === 'zh'
+          ? '暂不支持跨 Markdown 格式标记划选，请在连续文本内划选'
+          : 'Selection cannot cross Markdown formatting markers; select within a continuous text span',
+        false,
+      );
+      return;
+    }
+
+    setEditingSpan(null);
+    setReviewSelection({
+      text: result.text,
+      start: result.start,
+      end: result.end,
+      anchor: result.anchor,
+    });
+  };
+
+  const handleConfirmManualMark = (category: EntityCategory, applyAll: boolean) => {
+    if (!reviewSelection) return;
+    addManualMark({
+      text: reviewSelection.text,
+      category,
+      applyAll,
+      start: reviewSelection.start,
+      end: reviewSelection.end,
+    });
+    window.getSelection()?.removeAllRanges();
+    setReviewSelection(null);
+  };
+
   const renderAnnotated = () => {
     if (!activeSourceText) {
       return (
@@ -342,7 +452,15 @@ export function ReviewPane() {
       if (sp.start < cursor || sp.end > activeSourceText.length) continue;
 
       if (sp.start > cursor) {
-        nodes.push(<span key={`txt-${cursor}`}>{activeSourceText.slice(cursor, sp.start)}</span>);
+        nodes.push(
+          <span
+            key={`txt-${cursor}`}
+            data-char-start={cursor}
+            data-char-end={sp.start}
+          >
+            {activeSourceText.slice(cursor, sp.start)}
+          </span>,
+        );
       }
 
       const occIdx = occCounts.get(sp.normalizedKey) ?? 0;
@@ -371,7 +489,15 @@ export function ReviewPane() {
     }
 
     if (cursor < activeSourceText.length) {
-      nodes.push(<span key="txt-end">{activeSourceText.slice(cursor)}</span>);
+      nodes.push(
+        <span
+          key="txt-end"
+          data-char-start={cursor}
+          data-char-end={activeSourceText.length}
+        >
+          {activeSourceText.slice(cursor)}
+        </span>,
+      );
     }
     return <div className="whitespace-pre-wrap text-sm leading-8 text-foreground">{nodes}</div>;
   };
@@ -386,7 +512,7 @@ export function ReviewPane() {
     }
 
     return (
-      <div className="space-y-3">
+      <div className="mx-auto max-w-4xl space-y-3">
         {groupedByCategory.map(({ category, terms }) => {
           const catTotal = terms.reduce((acc, item) => acc + item.total, 0);
           const catEnabled = terms.reduce((acc, item) => acc + item.enabledCount, 0);
@@ -442,11 +568,9 @@ export function ReviewPane() {
                       key={term.normalizedKey}
                       onClick={() => {
                         const rep = term.representative;
-                        if (inputMode === 'docx_batch' && rep.location?.blockIndex !== undefined) {
-                          emitScrollSync(
-                            { type: 'block', from: 'right', blockIndex: rep.location.blockIndex, highlight: true },
-                            450,
-                          );
+                        if (inputMode === 'docx_batch') {
+                          setViewMode('review');
+                          setPendingScrollSpanId(rep.id);
                         } else if (inputMode === 'text') {
                           emitScrollSync(
                             { type: 'text_range', from: 'right', start: rep.start, end: rep.end },
@@ -522,28 +646,40 @@ export function ReviewPane() {
   return (
     <section className="relative flex min-h-0 flex-col bg-background">
       {/* Top toolbar */}
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border bg-card px-3 sm:px-4">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 sm:px-4">
         <Tabs
           value={viewMode}
-          onValueChange={(value) => setViewMode(value as 'review' | 'entities')}
+          onValueChange={(value) => setViewMode(value as 'review' | 'entities' | 'preview')}
         >
           <TabsList>
-            <TabsTrigger value="review">{t.reviewView}</TabsTrigger>
+            <TabsTrigger value="review">
+              {inputMode === 'docx_batch' ? t.docxReviewView : t.reviewView}
+            </TabsTrigger>
             <TabsTrigger value="entities" className="tabular-nums">
               {t.entitiesView} ({spans.length})
             </TabsTrigger>
+            {inputMode === 'docx_batch' && (
+              <TabsTrigger value="preview">{t.layoutPreviewView}</TabsTrigger>
+            )}
           </TabsList>
         </Tabs>
 
-        <span className="text-[13px] text-muted-foreground tabular-nums">
-          {locale === 'zh'
-            ? `已遮罩 ${activeCount} / ${spans.length} 处`
-            : `Masked ${activeCount} / ${spans.length}`}
-        </span>
+        <div className="flex items-center gap-3 text-[13px] text-muted-foreground tabular-nums">
+          {inputMode === 'docx_batch' && activeDocx && (
+            <span className="hidden truncate max-w-[240px] text-foreground/80 sm:inline" title={activeDocx.name}>
+              {activeDocx.name}
+            </span>
+          )}
+          <span>
+            {locale === 'zh'
+              ? `已遮罩 ${activeCount} / ${spans.length} 处`
+              : `Masked ${activeCount} / ${spans.length}`}
+          </span>
+        </div>
       </div>
 
-      {/* Category aggregate filter bar */}
-      {spans.length > 0 && (
+      {/* Category aggregate filter bar (hidden in read-only layout preview) */}
+      {spans.length > 0 && viewMode !== 'preview' && (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card/70 px-3 py-2 text-[13px] sm:px-4">
           <button
             type="button"
@@ -608,11 +744,12 @@ export function ReviewPane() {
         </div>
       )}
 
-      {/* Review / Categorized Entity List content */}
+      {/* Review / Categorized Entity List / On-demand Redacted Layout Preview */}
       <div
         ref={scrollContainerRef}
         onScroll={(e) => {
           if (editingSpan) setEditingSpan(null);
+          if (reviewSelection) setReviewSelection(null);
           if (inputMode === 'text' && viewMode === 'review' && !isScrollSyncLockedFor('right')) {
             const el = e.currentTarget;
             const maxScroll = el.scrollHeight - el.clientHeight;
@@ -621,28 +758,66 @@ export function ReviewPane() {
             }
           }
         }}
-        className="min-h-0 flex-1 overflow-auto p-4"
+        className={cn(
+          'min-h-0 flex-1 overflow-auto',
+          viewMode === 'preview' ? 'bg-muted/25 p-3' : 'p-4',
+        )}
       >
         {viewMode === 'review' ? (
-          inputMode === 'docx_batch' && activeDocx ? (
-            <DocxReviewViewer
+          <div ref={reviewContentRef} onMouseUp={handleReviewMouseUp}>
+            {inputMode === 'docx_batch' && activeDocx ? (
+              activeDocKind === 'docx' ? (
+                <DocxReviewViewer
+                  item={activeDocx}
+                  locale={locale}
+                  selectedCategory={selectedCategory}
+                  onToggleSpan={(sp) => {
+                    toggleSpanEnabled(sp.id);
+                    setFocusedSpanId(sp.id);
+                  }}
+                  onEditSpan={openEditor}
+                />
+              ) : (
+                <TextDocumentReviewViewer
+                  item={activeDocx}
+                  locale={locale}
+                  selectedCategory={selectedCategory}
+                  onToggleSpan={(sp) => {
+                    toggleSpanEnabled(sp.id);
+                    setFocusedSpanId(sp.id);
+                  }}
+                  onEditSpan={openEditor}
+                />
+              )
+            ) : (
+              renderAnnotated()
+            )}
+          </div>
+        ) : viewMode === 'preview' && inputMode === 'docx_batch' && activeDocx ? (
+          activeDocKind === 'docx' ? (
+            <DocxRedactedPreview
               item={activeDocx}
               locale={locale}
-              selectedCategory={selectedCategory}
               scrollContainerRef={scrollContainerRef}
-              onToggleSpan={(sp) => {
-                toggleSpanEnabled(sp.id);
-                setFocusedSpanId(sp.id);
-              }}
-              onEditSpan={openEditor}
             />
           ) : (
-            renderAnnotated()
+            <TextDocumentPreview item={activeDocx} locale={locale} />
           )
         ) : (
           renderEntityList()
         )}
       </div>
+
+      {/* Floating manual mark popover for right-pane / single-pane review selection */}
+      {reviewSelection && (
+        <ManualMarkPopover
+          text={reviewSelection.text}
+          anchor={reviewSelection.anchor}
+          locale={locale}
+          onConfirm={handleConfirmManualMark}
+          onClose={() => setReviewSelection(null)}
+        />
+      )}
 
       {/* Anchored inline edit popover directly below the clicked entity */}
       {editingSpan && popoverPos && (
@@ -734,18 +909,20 @@ export function ReviewPane() {
         </div>
       )}
 
-      {/* Action success toast with jump-to-restore link */}
-      {toastMessage && (
+      {/* Action success / non-blocking feedback toast */}
+      {toast && (
         <div className="absolute right-4 bottom-16 z-20 flex items-center gap-3 rounded-lg bg-foreground px-3.5 py-2.5 text-[13px] text-background shadow-lg">
-          <span>{toastMessage}</span>
-          <button
-            type="button"
-            onClick={() => setActiveView('restore')}
-            className="flex cursor-pointer items-center gap-1 font-medium text-accent underline-offset-4 hover:underline"
-          >
-            {locale === 'zh' ? '去还原 AI 回复' : 'Restore AI reply'}
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
+          <span>{toast.message}</span>
+          {toast.showRestoreLink && (
+            <button
+              type="button"
+              onClick={() => setActiveView('restore')}
+              className="flex cursor-pointer items-center gap-1 font-medium text-accent underline-offset-4 hover:underline"
+            >
+              {locale === 'zh' ? '去还原 AI 回复' : 'Restore AI reply'}
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       )}
 
@@ -786,7 +963,7 @@ export function ReviewPane() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={isExporting || !activeDocx?.parsed || activeDocx.status === 'error'}
+                  disabled={isExporting || !activeDocx || !isDocumentBatchItemReady(activeDocx)}
                   onClick={() => void handleExportDocx('current')}
                 >
                   {locale === 'zh' ? '仅导出当前' : 'Export current'}
@@ -811,13 +988,6 @@ export function ReviewPane() {
                   : t.exportRedacted}
               </Button>
             </>
-          )}
-
-          {inputMode === 'file' && (
-            <Button type="button" size="sm" onClick={() => commitSpansToVault(spans)}>
-              <Download className="h-3.5 w-3.5" />
-              {t.exportRedacted}
-            </Button>
           )}
         </div>
       </div>
