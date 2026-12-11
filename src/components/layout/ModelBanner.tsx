@@ -3,7 +3,6 @@ import { useAppStore } from '@/store/useAppStore';
 import { UI_TEXT } from '@/i18n/messages';
 import { getEngineWorker } from '@/workers/workerClient';
 import { Button } from '@/components/ui/button';
-import { Progress } from '@/components/ui/progress';
 
 const DEFAULT_HF_MODEL_BASE_URL =
   'https://huggingface.co/CheezOne/pii-detector-chinese-japanese-korean-english-small/resolve/main';
@@ -54,20 +53,51 @@ export function ModelBanner() {
     return null;
   }
 
+  const isDownloading = modelStatus.state === 'downloading';
+  const progress = isDownloading
+    ? Math.min(100, Math.max(0, Math.round(modelStatus.progress)))
+    : 0;
+  const hasTotal = isDownloading && modelStatus.totalMB > 0;
+  const totalMBText = hasTotal ? modelStatus.totalMB.toFixed(1) : '';
+  const loadedMBText = hasTotal ? modelStatus.loadedMB.toFixed(1) : '';
+  const mbDigitsWidth = Math.max(loadedMBText.length, totalMBText.length);
+
   return (
-    <div className="flex items-center justify-between border-b border-warning-border bg-warning-subtle px-4 py-1.5 text-[13px] text-warning">
-      {modelStatus.state === 'downloading' ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="font-medium tabular-nums">
-            {modelStatus.totalMB > 0
-              ? `${t.modelLoading} ${modelStatus.progress}% (${modelStatus.loadedMB} / ${modelStatus.totalMB} MB)`
-              : `${t.modelLoading}...`}
+    <div
+      className="relative overflow-hidden border-b border-warning-border bg-warning-subtle px-4 py-1.5 text-[13px] text-warning"
+      role={isDownloading ? 'progressbar' : 'status'}
+      aria-valuenow={isDownloading ? progress : undefined}
+      aria-valuemin={isDownloading ? 0 : undefined}
+      aria-valuemax={isDownloading ? 100 : undefined}
+    >
+      {isDownloading && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 w-full origin-left bg-warning-border/70 transition-transform duration-200 ease-out"
+          style={{ transform: `scaleX(${progress / 100})` }}
+        />
+      )}
+
+      {isDownloading ? (
+        <div className="relative z-10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center">
+          <span className="font-medium">
+            {t.modelLoading}
+            {hasTotal ? (
+              <span className="ml-1.5 font-mono tabular-nums">
+                <span className="inline-block w-[3ch] text-right">{progress}</span>% (
+                <span
+                  className="inline-block text-right"
+                  style={{ width: `${mbDigitsWidth}ch` }}
+                >
+                  {loadedMBText}
+                </span>
+                {' / '}
+                {totalMBText} MB)
+              </span>
+            ) : (
+              '...'
+            )}
           </span>
-          <Progress
-            value={modelStatus.progress}
-            className="w-36 bg-warning-border/60"
-            indicatorClassName="bg-warning"
-          />
           <span className="text-warning/90">
             {locale === 'zh'
               ? '下载完成前已可直接使用规则与词库识别'
@@ -75,7 +105,7 @@ export function ModelBanner() {
           </span>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="relative z-10 flex flex-wrap items-center justify-center gap-3 text-center">
           <span>{t.modelFallback}</span>
           {modelStatus.message && (
             <span className="font-mono text-[13px] text-warning/80">({modelStatus.message})</span>

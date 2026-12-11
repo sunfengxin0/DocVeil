@@ -65,8 +65,8 @@ export function App() {
       title: locale === 'zh' ? '4. 核对本地存储边界' : '4. Inspect local storage and cache',
       desc:
         locale === 'zh'
-          ? '在 DevTools → Application 中可见：映射本仅存在本机 localStorage（公共电脑用完可随时清空），语义模型缓存于本机 Cache Storage。'
-          : 'In DevTools Application, your mapping vault lives only in localStorage (clearable anytime) and the ONNX model is cached in Cache Storage.',
+          ? '在 DevTools → Application 中可见：映射本仅存在本机 IndexedDB（公共电脑用完可随时清空），语义模型缓存于本机 Cache Storage。'
+          : 'In DevTools Application, your mapping vault lives only in IndexedDB (clearable anytime) and the ONNX model is cached in Cache Storage.',
     },
   ];
 

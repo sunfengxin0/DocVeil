@@ -11,7 +11,7 @@
 | :--- | :--- | :--- |
 | **框架与构建** | **React 19 + TypeScript + Vite 8** | Vite 8 基于 Rolldown + Oxc 统一开发/构建管线，配合 `@vitejs/plugin-react` v6、原生 `?worker` 与 WASM 支持 |
 | **UI 与样式** | **Tailwind CSS v4 + shadcn/ui** | 提供无障碍 Drawer（映射本）、Popover（原地改代号）、三态 Checkbox（半选态）与中英双语 i18n 文案切换 |
-| **状态与 Worker 通信** | **Zustand + Comlink** | Zustand 管理文档态、审核态与 `localStorage` 持久化；Comlink 将 Worker RPC 封装为强类型 `async/await` |
+| **状态与 Worker 通信** | **Zustand + Comlink** | Zustand 管理文档态、审核态、映射本（`IndexedDB`）与规则配置（`localStorage`）持久化；Comlink 将 Worker RPC 封装为强类型 `async/await` |
 | **本地 NER 推理** | **`onnxruntime-web` (WASM + SIMD)** | 配合 COOP/COEP 自动开启多线程；单套中英多语言 INT8 ONNX 模型 |
 | **词典与匹配** | **Aho-Corasick + 强校验纯函数** | 覆盖白名单、自定义敏感词、56 民族名录与中英文分组正则/校验位算法 |
 | **文档读写** | **`jszip` + 原生 `DOMParser` / `XMLSerializer`** | 零重型 Office 依赖，`.docx` / `.xlsx` 解析与无损 XML 回写共用底层 |
@@ -38,7 +38,8 @@
                                    │
 ┌──────────────────────────────────▼─────────────────────────────────┐
 │                         本地存储层 (Browser)                        │
-│   localStorage：映射本（含只增不减计数器）、规则配置、白名单/自定义词  │
+│   IndexedDB：映射本（含只增不减计数器，BroadcastChannel 跨标签同步）  │
+│   localStorage：规则配置、白名单 / 自定义敏感词                        │
 │   Cache Storage：版本化 INT8 ONNX 模型持久化缓存                     │
 └────────────────────────────────────────────────────────────────────┘
 ```
@@ -61,9 +62,9 @@
    - 优先级：`手动标记 > 自定义敏感词 > 带校验码的强规则（身份证/银行卡/信用代码/IBAN） > 普通/上下文规则/名录 > 多语言 NER 模型`；同优先级保留更长区间；白名单剔除（手动标记除外）。
    - 全文同词联动时对邮箱、网址、微信号、IBAN 忽略大小写，对电话/银行卡/身份证/SSN 忽略空格与短横线做归一化比对。
 4. **代号预分配与延迟落盘（方案 A）**：
-   - 识别阶段读取当前 `localStorage` 映射本与计数器，在内存中为已存在原文复用旧代号、为新原文顺延生成草稿代号（前缀跟随当前 UI 语言，如 `[人名1]` 或 `[PERSON_1]`），确保审核区所见即所得；
+   - 识别阶段读取当前 `IndexedDB` 映射本与计数器，在内存中为已存在原文复用旧代号、为新原文顺延生成草稿代号（前缀跟随当前 UI 语言，如 `[人名1]` 或 `[PERSON_1]`），确保审核区所见即所得；
    - 仅在用户点击「复制脱敏文本」或「导出脱敏文件」时，将本次生效中的新增映射批量落盘并推进计数器（示范文本不落盘）；
-   - 通过 `window.addEventListener('storage', ...)` 同步多标签页变更，计数器遵循「删单条不回收、仅清空映射本重置」原则。
+   - 通过 `BroadcastChannel` 同步多标签页变更，计数器遵循「删单条不回收、仅清空映射本重置」原则。
 
 ---
 
@@ -96,7 +97,7 @@
 
 ## 四、结果还原与本地持久化
 
-- **持久化（`localStorage`）**：映射本（`original <-> placeholder` + 各类别单调递增计数器）与规则配置自动落盘，捕获 `QuotaExceededError` 提示导出清理；导入 JSON 时显式处理「同代号不同原文」与「同原文不同代号」双向冲突。
+- **持久化（`IndexedDB` + `localStorage`）**：映射本（`original <-> placeholder` + 各类别单调递增计数器）自动落盘至 `IndexedDB`，规则配置自动落盘至 `localStorage`，捕获 `QuotaExceededError` 提示导出清理；导入 JSON 时显式处理「同代号不同原文」与「同原文不同代号」双向冲突。
 - **选择性还原与防误报**：
   - 精确匹配映射本中的所有代号（默认兼容全角括号如 `【人名1】` / `【PERSON_1】`）；仅当片段符合内置中/英文代号格式且映射本查无记录时标黄为「未匹配」，避免正文 `[1]`、`[注]`、`[Note]` 或 Markdown 链接误报；
   - 维护两级状态：**按代号勾选（支持半选态 indeterminate）** + **按出现位置跳过（单处跳过）**，右侧预览与最终导出文件严格按勾选集合执行回写；

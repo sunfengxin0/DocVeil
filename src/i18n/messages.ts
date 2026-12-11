@@ -347,7 +347,7 @@ export const UI_TEXT = {
     retry: '重试',
     whitelistTitle: '白名单（永不脱敏）',
     customTermsTitle: '自定义敏感词（强制脱敏）',
-    mappingNotice: '映射本仅保存在本机浏览器 localStorage 中；若在公共电脑使用，完成后请点击清空。',
+    mappingNotice: '映射本仅保存在本机浏览器 IndexedDB 中；若在公共电脑使用，完成后请点击清空。',
     exportJson: '导出 JSON',
     importJson: '导入 JSON',
     newTask: '导出并开启新任务',
@@ -416,7 +416,7 @@ export const UI_TEXT = {
     whitelistTitle: 'Whitelist (Never Redact)',
     customTermsTitle: 'Custom Sensitive Terms (Always Redact)',
     mappingNotice:
-      'Vault stays in your browser localStorage only. Clear it after use on shared computers.',
+      'Vault stays in your browser IndexedDB only. Clear it after use on shared computers.',
     exportJson: 'Export JSON',
     importJson: 'Import JSON',
     newTask: 'Export & New Task',
