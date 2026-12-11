@@ -1,0 +1,3 @@
+@import "@docveil/core/styles.css";
+@source "../../../packages/core/src/ui";
+@source "./";

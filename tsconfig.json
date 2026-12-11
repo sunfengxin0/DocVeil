@@ -1,23 +1,19 @@
 {
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "useDefineForClassFields": true,
-    "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker"],
-    "module": "ESNext",
-    "skipLibCheck": true,
-    "moduleResolution": "bundler",
-    "allowImportingTsExtensions": true,
-    "isolatedModules": true,
-    "moduleDetection": "force",
-    "noEmit": true,
-    "jsx": "react-jsx",
-    "strict": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true,
     "paths": {
-      "@/*": ["./src/*"]
+      "@docveil/core/engine": ["./packages/core/src/engine/index.ts"],
+      "@docveil/core/worker": ["./packages/core/src/worker/index.ts"],
+      "@docveil/core/ui": ["./packages/core/src/ui/index.ts"],
+      "@docveil/pack-zh": ["./packages/pack-zh/src/index.ts"],
+      "@docveil/pack-en": ["./packages/pack-en/src/index.ts"]
     }
   },
-  "include": ["src", "vite.config.ts", "vitest.config.ts"]
+  "include": [
+    "vitest.config.ts",
+    "packages/*/src",
+    "apps/*/src",
+    "apps/*/vite.config.ts",
+    "tests"
+  ]
 }
