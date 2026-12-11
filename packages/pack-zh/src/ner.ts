@@ -19,7 +19,15 @@ interface TokenClassificationItem {
   end?: number;
 }
 
-const CLUENER_IGNORED_LABELS = new Set(['BOOK', 'GAME', 'MOVIE', 'POSITION', 'SCENIC']);
+const CLUENER_IGNORED_LABELS = new Set([
+  'BOOK',
+  'GAME',
+  'MOVIE',
+  'POSITION',
+  'SCENE',
+  'SCENIC',
+  '[PAD]',
+]);
 
 /**
  * Maps CLUENER2020 labels (`name`, `company`, `organization`, `government`, `address`)
@@ -123,16 +131,19 @@ export class ChineseNerProvider implements NerProvider {
 
   private async loadInternal(modelSource: string, onProgress?: NerProgressCallback): Promise<void> {
     env.allowLocalModels = false;
-    env.useBrowserCache = true;
+    env.useBrowserCache = typeof caches !== 'undefined';
 
     let modelId = DEFAULT_ZH_MODEL_ID;
 
     if (modelSource) {
-      if (modelSource.startsWith('/')) {
+      if (
+        modelSource.startsWith('/') ||
+        modelSource.startsWith('./') ||
+        modelSource.startsWith('../')
+      ) {
         env.allowLocalModels = true;
         env.allowRemoteModels = false;
-        env.localModelPath = modelSource.replace(/\/+$/, '') + '/';
-        modelId = '';
+        modelId = modelSource.replace(/\/+$/, '');
       } else if (modelSource.includes('hf-mirror.com')) {
         env.remoteHost = 'https://hf-mirror.com/';
       } else if (modelSource.startsWith('http') && !modelSource.includes('huggingface.co')) {

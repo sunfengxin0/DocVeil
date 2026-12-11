@@ -87,6 +87,8 @@ describe('Chinese RulePack (@docveil/pack-zh) & 隐墨 Edition seam', () => {
     expect(mapChineseNerLabel('address')).toBe('address');
     expect(mapChineseNerLabel('book')).toBeNull();
     expect(mapChineseNerLabel('position')).toBeNull();
+    expect(mapChineseNerLabel('S-scene')).toBeNull();
+    expect(mapChineseNerLabel('[PAD]')).toBeNull();
 
     expect(isStandaloneCnAdminRegion('北京')).toBe(true);
     expect(isStandaloneCnAdminRegion('北京市')).toBe(true);

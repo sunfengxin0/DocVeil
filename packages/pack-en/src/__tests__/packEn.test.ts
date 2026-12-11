@@ -86,15 +86,22 @@ describe('English RulePack (@docveil/pack-en) & DocVeil Edition seam', () => {
 
   it('maps nym-pii-multilingual-small labels cleanly and filters coarse standalone geo names', () => {
     expect(mapEnglishNerLabel('B-PER')).toBe('person');
-    expect(mapEnglishNerLabel('I-FULL_NAME')).toBe('person');
+    expect(mapEnglishNerLabel('I-GIVEN_NAME')).toBe('person');
+    expect(mapEnglishNerLabel('I-SURNAME')).toBe('person');
+    expect(mapEnglishNerLabel('B-COMPANY_NAME')).toBe('organization');
     expect(mapEnglishNerLabel('ORG')).toBe('organization');
     expect(mapEnglishNerLabel('STREET_ADDRESS')).toBe('address');
+    expect(mapEnglishNerLabel('B-STREET_NAME')).toBe('address');
+    expect(mapEnglishNerLabel('B-BUILDING_NUMBER')).toBe('address');
     expect(mapEnglishNerLabel('CITY')).toBeNull();
+    expect(mapEnglishNerLabel('USERNAME')).toBeNull();
     expect(mapEnglishNerLabel('SSN')).toBeNull();
+    expect(mapEnglishNerLabel('CREDIT_DEBIT_CARD')).toBeNull();
     expect(mapEnglishNerLabel('EMAIL')).toBeNull();
 
     const rawHits: RawDetection[] = [
       { original: 'New York', category: 'address', start: 0, end: 8, source: 'ner' },
+      { original: '742', category: 'address', start: 9, end: 12, source: 'ner' },
       { original: '742 Evergreen Terrace', category: 'address', start: 10, end: 31, source: 'ner' },
       { original: 'Clara Vance', category: 'person', start: 33, end: 44, source: 'ner' },
     ];

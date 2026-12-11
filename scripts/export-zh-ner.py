@@ -29,7 +29,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--output",
-        default="./models/zh-ner",
+        default="./apps/zh/public/models/zh-ner",
         help="Output directory formatted for Transformers.js local loading (/models/zh-ner)",
     )
     args = parser.parse_args()
@@ -42,7 +42,7 @@ def main() -> None:
         fp32_dir = Path(tmp) / "fp32"
         print(f"[export-zh-ner] Exporting {args.model} to ONNX...")
         model = ORTModelForTokenClassification.from_pretrained(args.model, export=True)
-        tokenizer = AutoTokenizer.from_pretrained(args.model)
+        tokenizer = AutoTokenizer.from_pretrained(args.model, use_fast=True)
         model.save_pretrained(fp32_dir)
         tokenizer.save_pretrained(out_dir)
 
@@ -60,6 +60,11 @@ def main() -> None:
             model_output=str(int8_onnx),
             weight_type=QuantType.QInt8,
         )
+
+        if not (out_dir / "tokenizer.json").exists():
+            raise RuntimeError(f"Missing required tokenizer.json in {out_dir}")
+        if not int8_onnx.exists() or int8_onnx.stat().st_size == 0:
+            raise RuntimeError(f"Missing quantized ONNX artifact at {int8_onnx}")
 
         size_mb = int8_onnx.stat().st_size / (1024 * 1024)
         print(f"[export-zh-ner] Done! {int8_onnx} ({size_mb:.1f} MB)")

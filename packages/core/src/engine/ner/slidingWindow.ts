@@ -92,6 +92,34 @@ export class SlidingWindowNerRunner {
   }
 }
 
+function escapeRegexLiteral(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function resolveWordOffsets(
+  slice: string,
+  rawWord: string,
+  searchCursor: number,
+): { start: number; end: number } | null {
+  const cleaned = rawWord.replace(/^[▁]|##/g, '').trim();
+  if (!cleaned) return null;
+
+  const exactIdx = slice.indexOf(cleaned, searchCursor);
+  if (exactIdx !== -1) {
+    return { start: exactIdx, end: exactIdx + cleaned.length };
+  }
+
+  // Fallback for Chinese / BERT WordPiece models whose tokenizer inserts spaces
+  // between characters/subwords and lowercases ASCII tokens without returning start/end.
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return null;
+  const fuzzyRe = new RegExp(parts.map(escapeRegexLiteral).join('\\s*'), 'i');
+  const match = fuzzyRe.exec(slice.slice(searchCursor));
+  if (!match) return null;
+  const start = searchCursor + match.index;
+  return { start, end: start + match[0].length };
+}
+
 async function inferParagraphSlices(
   paragraph: string,
   classifySlice: (slice: string) => Promise<TokenClassificationSpan[]>,
@@ -120,12 +148,10 @@ async function inferParagraphSlices(
       let end = item.end;
 
       if (start === undefined || end === undefined) {
-        const cleanedWord = item.word.replace(/^▁|^##/, '').trim();
-        if (!cleanedWord) continue;
-        const foundIdx = slice.indexOf(cleanedWord, searchCursor);
-        if (foundIdx === -1) continue;
-        start = foundIdx;
-        end = foundIdx + cleanedWord.length;
+        const resolved = resolveWordOffsets(slice, item.word, searchCursor);
+        if (!resolved) continue;
+        start = resolved.start;
+        end = resolved.end;
       }
 
       searchCursor = Math.max(searchCursor, end);
@@ -143,7 +169,7 @@ async function inferParagraphSlices(
     }
 
     for (const sp of sliceSpans) {
-      const original = slice.slice(sp.start, sp.end).trim();
+      const original = slice.slice(sp.start, sp.end).trim().replace(/[,;，；。]+$/, '').trim();
       if (original.length < 2) continue;
       const trimLeft = slice.slice(sp.start, sp.end).indexOf(original);
       const absStart = winStart + sp.start + Math.max(0, trimLeft);

@@ -10,7 +10,7 @@ import {
   type RuleGroupSpec,
   type RulePack,
 } from '@docveil/core/engine';
-import { DEFAULT_EN_MODEL_ID, EnglishNerProvider } from './ner';
+import { EnglishNerProvider } from './ner';
 import { isValidIban, isValidUsSsn } from './validators';
 
 const EN_GROUPS: RuleGroupSpec[] = [
@@ -266,7 +266,7 @@ export const packEn: RulePack = {
     fallbackColumnPrefix: 'Col ',
   },
   createNerProvider: () => new EnglishNerProvider(),
-  defaultModelBaseUrl: `https://huggingface.co/${DEFAULT_EN_MODEL_ID}/resolve/main`,
+  defaultModelBaseUrl: '/models/en-ner',
   builtinPlaceholderPrefixes: [
     ...EN_CATEGORIES.map((c) => c.placeholderPrefix),
     'CUSTOM_',

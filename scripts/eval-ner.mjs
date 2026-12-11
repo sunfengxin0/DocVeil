@@ -17,10 +17,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import JSZip from 'jszip';
 
-const require = createRequire(new URL('../packages/pack-zh/package.json', import.meta.url));
-const { pipeline, env } = require('@huggingface/transformers');
+const requirePackZh = createRequire(new URL('../packages/pack-zh/package.json', import.meta.url));
+const requireCore = createRequire(new URL('../packages/core/package.json', import.meta.url));
+const { pipeline, env } = requirePackZh('@huggingface/transformers');
+const JSZip = requireCore('jszip');
 
 const EN_SAMPLES = [
   'Johnathan Miller signed the Master Services Agreement on behalf of Acme Robotics Inc. at 742 Evergreen Terrace, Springfield, IL 62704.',
@@ -141,7 +142,7 @@ async function main() {
   }
 
   if (selected.has('zh-cluener')) {
-    const localModelDir = path.join(repoRoot, 'models', 'zh-ner');
+    const localModelDir = path.join(repoRoot, 'apps', 'zh', 'public', 'models', 'zh-ner');
     let hasLocal = false;
     try {
       await fs.access(path.join(localModelDir, 'onnx', 'model_quantized.onnx'));
@@ -170,10 +171,19 @@ async function main() {
   }
 
   if (selected.has('en-nym')) {
+    const localModelDir = path.join(repoRoot, 'apps', 'en', 'public', 'models', 'en-ner');
+    let hasLocal = false;
+    try {
+      await fs.access(path.join(localModelDir, 'onnx', 'model_int8.onnx'));
+      hasLocal = true;
+    } catch {
+      hasLocal = false;
+    }
+    const target = hasLocal ? localModelDir : 'Wismut/nym-pii-multilingual-small';
     await runModel(
       'en-nym',
-      'Wismut/nym-pii-multilingual-small',
-      { subfolder: 'edge-int8', model_file_name: 'model', dtype: 'fp32' },
+      target,
+      hasLocal ? { dtype: 'int8' } : { subfolder: 'edge-int8', dtype: 'int8' },
       EN_SAMPLES,
       { expected: EN_GOLD.expected, forbidden: new Set(EN_GOLD.forbiddenStandaloneGeo) },
     );

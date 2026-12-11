@@ -21,40 +21,59 @@ interface TokenClassificationItem {
 
 const IGNORED_EN_LABELS = new Set([
   'O',
+  '[PAD]',
+  'ACCOUNT_NUMBER',
+  'AGE',
+  'API_KEY',
   'CITY',
-  'STATE',
-  'PROVINCE',
   'COUNTRY',
-  'ZIP',
-  'ZIPCODE',
-  'POSTCODE',
-  'POSTAL_CODE',
+  'CREDIT_CARD',
+  'CREDIT_DEBIT_CARD',
+  'CUSTOMER_ID',
+  'CVV',
+  'DATE',
+  'DATE_OF_BIRTH',
+  'DOB',
+  'DRIVERS_LICENSE',
   'EMAIL',
   'EMAIL_ADDRESS',
-  'PHONE',
-  'PHONE_NUMBER',
-  'MOBILE',
-  'SSN',
-  'US_SSN',
+  'EMPLOYEE_ID',
+  'FAX_NUMBER',
+  'GENDER',
+  'GOVERNMENT_ID',
   'IBAN',
-  'CREDIT_CARD',
-  'BANK_CARD',
   'IP',
   'IP_ADDRESS',
   'IPV4',
   'IPV6',
-  'MAC',
-  'UUID',
-  'URL',
-  'PASSWORD',
-  'API_KEY',
-  'SECRET',
   'JWT',
-  'DATE',
-  'DOB',
-  'DATE_OF_BIRTH',
-  'AGE',
-  'GENDER',
+  'LICENSE_PLATE',
+  'MAC',
+  'MAC_ADDRESS',
+  'MEDICAL_RECORD_NUMBER',
+  'MOBILE',
+  'PASSPORT',
+  'PASSWORD',
+  'PHONE',
+  'PHONE_NUMBER',
+  'PIN',
+  'POSTAL_CODE',
+  'POSTCODE',
+  'PROVINCE',
+  'ROUTING_NUMBER',
+  'SECRET',
+  'SSN',
+  'STATE',
+  'SWIFT_BIC',
+  'TAX_ID',
+  'TIME',
+  'URL',
+  'US_SSN',
+  'USERNAME',
+  'ZIP',
+  'ZIPCODE',
+  'ZIP_CODE',
+  'BANK_CARD',
 ]);
 
 /**
@@ -79,8 +98,7 @@ export function mapEnglishNerLabel(rawLabel: string): CoreCategory | null {
     clean === 'LAST_NAME' ||
     clean === 'GIVENNAME' ||
     clean === 'GIVEN_NAME' ||
-    clean === 'SURNAME' ||
-    clean === 'USERNAME'
+    clean === 'SURNAME'
   ) {
     return 'person';
   }
@@ -89,6 +107,7 @@ export function mapEnglishNerLabel(rawLabel: string): CoreCategory | null {
     clean === 'ORGANIZATION' ||
     clean === 'ORGANISATION' ||
     clean === 'COMPANY' ||
+    clean === 'COMPANY_NAME' ||
     clean === 'INSTITUTION' ||
     clean === 'EMPLOYER'
   ) {
@@ -99,7 +118,10 @@ export function mapEnglishNerLabel(rawLabel: string): CoreCategory | null {
     clean === 'STREET' ||
     clean === 'STREET_ADDRESS' ||
     clean === 'STREETADDRESS' ||
+    clean === 'STREET_NAME' ||
+    clean === 'SECONDARY_ADDRESS' ||
     clean === 'BUILDING' ||
+    clean === 'BUILDING_NUMBER' ||
     clean === 'MAILING_ADDRESS'
   ) {
     return 'address';
@@ -108,15 +130,19 @@ export function mapEnglishNerLabel(rawLabel: string): CoreCategory | null {
 }
 
 const STANDALONE_GEO_RE = /^[A-Za-z.\s-]{2,28}$/;
+const BARE_NUMERIC_RE = /^\d{1,6}$/;
 
 /**
- * Prevents bare city/country strings (e.g. "New York", "London") that lack
- * street numbers or street suffixes from being misclassified as street addresses.
+ * Prevents bare city/country strings (e.g. "New York", "London") and isolated building numbers
+ * from being misclassified as full street addresses.
  */
 export function filterEnglishNerDetections(detections: RawDetection[]): RawDetection[] {
   return detections.filter((det) => {
     if (det.category !== 'address') return true;
     const trimmed = det.original.trim();
+    if (BARE_NUMERIC_RE.test(trimmed)) {
+      return false;
+    }
     if (!/\d/.test(trimmed) && STANDALONE_GEO_RE.test(trimmed)) {
       return false;
     }
@@ -147,29 +173,48 @@ export class EnglishNerProvider implements NerProvider {
 
   private async loadInternal(modelSource: string, onProgress?: NerProgressCallback): Promise<void> {
     env.allowLocalModels = false;
-    env.useBrowserCache = true;
+    env.useBrowserCache = typeof caches !== 'undefined';
 
     let modelId = DEFAULT_EN_MODEL_ID;
     let isLocal = false;
 
     if (modelSource) {
-      if (modelSource.startsWith('/')) {
+      if (
+        modelSource.startsWith('/') ||
+        modelSource.startsWith('./') ||
+        modelSource.startsWith('../')
+      ) {
         env.allowLocalModels = true;
         env.allowRemoteModels = false;
-        env.localModelPath = modelSource.replace(/\/+$/, '') + '/';
-        modelId = '';
+        modelId = modelSource.replace(/\/+$/, '');
         isLocal = true;
       } else if (modelSource.startsWith('http') && !modelSource.includes('huggingface.co')) {
         env.remoteHost = modelSource.replace(/\/+$/, '') + '/';
       }
     }
 
-    const pipe = await pipeline('token-classification', modelId, {
-      ...(isLocal
-        ? { dtype: 'q8' as const }
-        : { subfolder: 'edge-int8', model_file_name: 'model', dtype: 'fp32' as const }),
-      progress_callback: createOnnxProgressHandler(onProgress),
-    });
+    const progressCallback = createOnnxProgressHandler(onProgress);
+    let pipe;
+    try {
+      pipe = await pipeline('token-classification', modelId, {
+        ...(isLocal
+          ? { dtype: 'int8' as const }
+          : { subfolder: 'edge-int8', dtype: 'int8' as const }),
+        progress_callback: progressCallback,
+      });
+    } catch (err) {
+      if (isLocal && modelId === '/models/en-ner') {
+        env.allowLocalModels = false;
+        env.allowRemoteModels = true;
+        pipe = await pipeline('token-classification', DEFAULT_EN_MODEL_ID, {
+          subfolder: 'edge-int8',
+          dtype: 'int8',
+          progress_callback: progressCallback,
+        });
+      } else {
+        throw err;
+      }
+    }
 
     this.classifier = pipe as unknown as (
       text: string,

@@ -1,5 +1,7 @@
 node_modules/
 dist/
+models/
+apps/*/public/models/
 .env
 .env.local
 *.local
