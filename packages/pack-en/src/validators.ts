@@ -28,7 +28,7 @@ export function isValidIban(raw: string): boolean {
 }
 
 /**
- * US Social Security Number / ITIN area, group, and serial validation.
+ * US Social Security Number (SSN) & IRS Individual Taxpayer Identification Number (ITIN) validation.
  */
 export function isValidUsSsn(raw: string): boolean {
   const digits = raw.replace(/[\s-]/g, '');
@@ -36,7 +36,15 @@ export function isValidUsSsn(raw: string): boolean {
   const area = Number(digits.slice(0, 3));
   const group = Number(digits.slice(3, 5));
   const serial = Number(digits.slice(5, 9));
-  if (area === 0 || area === 666 || area >= 900) return false;
-  if (group === 0 || serial === 0) return false;
+  if (area === 0 || area === 666 || group === 0 || serial === 0) return false;
+  if (area >= 900) {
+    // IRS ITINs use 9XX area with fourth/fifth digits in 50-65, 70-88, 90-92, or 94-99
+    return (
+      (group >= 50 && group <= 65) ||
+      (group >= 70 && group <= 88) ||
+      (group >= 90 && group <= 92) ||
+      (group >= 94 && group <= 99)
+    );
+  }
   return true;
 }

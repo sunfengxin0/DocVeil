@@ -5,6 +5,8 @@ export * from './restore';
 export * from './rules';
 export {
   SlidingWindowNerRunner,
+  createOnnxProgressHandler,
+  type OnnxProgressInfo,
   type TokenClassificationSpan,
 } from './ner/slidingWindow';
 export * from './documents/docxProcessor';

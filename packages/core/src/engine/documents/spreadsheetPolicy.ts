@@ -45,10 +45,8 @@ function looksLikeDataCell(value: string): boolean {
   if (!v) return false;
   if (isDateLikeString(v)) return true;
   if (isNumericString(v)) return true;
-  // Long codes or IDs or phone numbers or emails
-  if (/^\d{6,}$/.test(v)) return true;
-  if (/^1[3-9]\d{9}$/.test(v)) return true;
-  if (/^0\d{2,3}-\d{7,8}$/.test(v)) return true;
+  // Long codes, phone-like digits, or emails
+  if (/^[+]?\d[\d\s()-]{6,}$/.test(v)) return true;
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return true;
   // Long prose cell (> 40 chars) is almost certainly data, not a column header
   if (v.length > 40) return true;

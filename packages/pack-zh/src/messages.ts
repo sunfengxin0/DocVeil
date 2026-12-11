@@ -13,7 +13,7 @@ export const zhMessages: EditionMessages = {
   navWorkbenchMobile: '工作台',
   navRestore: '结果还原',
   navRestoreMobile: '还原',
-  navRules: '规则配置',
+  navRules: '规则设置',
   navRulesMobile: '规则',
   mappingBook: '映射本',
   localRunning: '本地运行',

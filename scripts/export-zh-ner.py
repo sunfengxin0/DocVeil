@@ -29,8 +29,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--output",
-        default="./models/zh-ner-int8",
-        help="Output directory formatted for Transformers.js local loading",
+        default="./models/zh-ner",
+        help="Output directory formatted for Transformers.js local loading (/models/zh-ner)",
     )
     args = parser.parse_args()
 

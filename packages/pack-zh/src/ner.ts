@@ -1,6 +1,7 @@
 import { env, pipeline } from '@huggingface/transformers';
 import {
   SlidingWindowNerRunner,
+  createOnnxProgressHandler,
   type CoreCategory,
   type NerProgressCallback,
   type NerProvider,
@@ -139,40 +140,9 @@ export class ChineseNerProvider implements NerProvider {
       }
     }
 
-    let lastPct = -1;
-    let lastLoadedMB = -1;
-
     const pipe = await pipeline('token-classification', modelId, {
       dtype: 'q8',
-      progress_callback: (info: {
-        status?: string;
-        file?: string;
-        progress?: number;
-        loaded?: number;
-        total?: number;
-      }) => {
-        if (!onProgress) return;
-        if (
-          info.status !== 'progress' ||
-          typeof info.file !== 'string' ||
-          !info.file.endsWith('.onnx') ||
-          typeof info.loaded !== 'number' ||
-          typeof info.total !== 'number' ||
-          info.total <= 0
-        ) {
-          return;
-        }
-        const pct = Math.min(
-          100,
-          Math.max(0, Math.round(info.progress ?? (info.loaded / info.total) * 100)),
-        );
-        const loadedMB = Number((info.loaded / 1024 / 1024).toFixed(1));
-        const totalMB = Number((info.total / 1024 / 1024).toFixed(1));
-        if (pct <= lastPct && loadedMB <= lastLoadedMB) return;
-        lastPct = Math.max(lastPct, pct);
-        lastLoadedMB = Math.max(lastLoadedMB, loadedMB);
-        onProgress(lastPct, lastLoadedMB, totalMB);
-      },
+      progress_callback: createOnnxProgressHandler(onProgress),
     });
 
     this.classifier = pipe as unknown as (

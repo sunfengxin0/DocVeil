@@ -6,6 +6,7 @@ import {
 } from '../../engine/documents/textDocumentProcessor';
 import { parseSpreadsheetBuffer } from '../../engine/documents/spreadsheetEngine';
 import { parseImportedGlossaryJson } from '../../engine/restore';
+import { deduplicateBatchFilename } from '../lib/utils';
 import type {
   EditionConfig,
   ImportedGlossary,
@@ -115,18 +116,6 @@ interface RestoreState {
   clearRestoreSession: () => void;
 }
 
-function deduplicateName(name: string, existingNames: Set<string>): string {
-  if (!existingNames.has(name)) return name;
-  const dotIdx = name.lastIndexOf('.');
-  const base = dotIdx > 0 ? name.slice(0, dotIdx) : name;
-  const ext = dotIdx > 0 ? name.slice(dotIdx) : '';
-  let n = 2;
-  while (existingNames.has(`${base} (${n})${ext}`)) {
-    n += 1;
-  }
-  return `${base} (${n})${ext}`;
-}
-
 export function selectActiveRestoreDocx(
   state: Pick<RestoreState, 'mode' | 'docxBatch' | 'activeDocxId'>,
 ): RestoreDocxItem | null {
@@ -180,7 +169,7 @@ export const useRestoreStore = create<RestoreState>((set) => ({
       const newItems: RestoreDocxItem[] = files.map((file) => {
         const id = crypto.randomUUID();
         addedIds.push(id);
-        const uniqueName = deduplicateName(file.name, existingNames);
+        const uniqueName = deduplicateBatchFilename(file.name, existingNames);
         existingNames.add(uniqueName);
         return {
           id,
@@ -248,7 +237,7 @@ export const useRestoreStore = create<RestoreState>((set) => ({
       const newItems: RestoreSpreadsheetItem[] = files.map((file) => {
         const id = crypto.randomUUID();
         addedIds.push(id);
-        const uniqueName = deduplicateName(file.name, existingNames);
+        const uniqueName = deduplicateBatchFilename(file.name, existingNames);
         existingNames.add(uniqueName);
         return {
           id,

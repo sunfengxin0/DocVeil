@@ -1,4 +1,4 @@
-import type { CoreCategory, RawDetection } from '../../types';
+import type { CoreCategory, NerProgressCallback, RawDetection } from '../../types';
 
 export interface TokenClassificationSpan {
   entity?: string;
@@ -161,4 +161,46 @@ async function inferParagraphSlices(
   }
 
   return detections;
+}
+
+export interface OnnxProgressInfo {
+  status?: string;
+  file?: string;
+  progress?: number;
+  loaded?: number;
+  total?: number;
+}
+
+/**
+ * Throttles Transformers.js `.onnx` download progress events to monotonic MB/percentage updates.
+ */
+export function createOnnxProgressHandler(
+  onProgress?: NerProgressCallback,
+): ((info: OnnxProgressInfo) => void) | undefined {
+  if (!onProgress) return undefined;
+  let lastPct = -1;
+  let lastLoadedMB = -1;
+
+  return (info) => {
+    if (
+      info.status !== 'progress' ||
+      typeof info.file !== 'string' ||
+      !info.file.endsWith('.onnx') ||
+      typeof info.loaded !== 'number' ||
+      typeof info.total !== 'number' ||
+      info.total <= 0
+    ) {
+      return;
+    }
+    const pct = Math.min(
+      100,
+      Math.max(0, Math.round(info.progress ?? (info.loaded / info.total) * 100)),
+    );
+    const loadedMB = Number((info.loaded / 1024 / 1024).toFixed(1));
+    const totalMB = Number((info.total / 1024 / 1024).toFixed(1));
+    if (pct <= lastPct && loadedMB <= lastLoadedMB) return;
+    lastPct = Math.max(lastPct, pct);
+    lastLoadedMB = Math.max(lastLoadedMB, loadedMB);
+    onProgress(lastPct, lastLoadedMB, totalMB);
+  };
 }

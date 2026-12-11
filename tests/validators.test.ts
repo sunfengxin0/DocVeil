@@ -30,10 +30,11 @@ describe('Regional and universal strong checksum validators', () => {
     expect(isValidIban('DE89 3704 0044 0532 0130 01')).toBe(false);
   });
 
-  it('validates US SSN area/group/serial rules', () => {
+  it('validates US SSN & IRS ITIN area/group/serial rules', () => {
     expect(isValidUsSsn('123-45-6789')).toBe(true);
     expect(isValidUsSsn('000-45-6789')).toBe(false);
     expect(isValidUsSsn('666-45-6789')).toBe(false);
     expect(isValidUsSsn('900-45-6789')).toBe(false);
+    expect(isValidUsSsn('912-70-6789')).toBe(true);
   });
 });

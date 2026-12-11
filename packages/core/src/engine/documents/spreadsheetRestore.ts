@@ -352,7 +352,7 @@ export function restoreSpreadsheetPreviewRows(
   rows: string[][];
   cellCategories: Map<string, CategoryId>;
 }> {
-  const fullwidthCompat = options.fullwidthCompat ?? true;
+  const fullwidthCompat = options.fullwidthCompat ?? options.rulePack?.allowFullwidthBrackets ?? true;
   const lookup = buildPlaceholderLookup(options);
   const disabledColumns = options.disabledColumns ?? {};
   const { bySheetCol: activeTransformBySheetCol } = buildActiveTransformMap(parsed, options, false);
@@ -425,7 +425,7 @@ export async function exportRestoredSpreadsheet(
     return serializeRowsToBomCsv(restoredSheets[0]?.rows ?? []);
   }
 
-  const fullwidthCompat = options.fullwidthCompat ?? true;
+  const fullwidthCompat = options.fullwidthCompat ?? options.rulePack?.allowFullwidthBrackets ?? true;
   const disabledColumns = options.disabledColumns ?? {};
   const lookup = buildPlaceholderLookup(options);
   const zip = await JSZip.loadAsync(redactedBuffer);

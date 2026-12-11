@@ -4,6 +4,8 @@ import {
   getCategoryColor,
   getCategoryLabelFromPack,
   parseImportedGlossaryJson,
+  parseSpreadsheetBuffer,
+  restoreSpreadsheetPreviewRows,
   scanRestoreTokens,
   type MappingEntry,
 } from '@docveil/core/engine';
@@ -93,5 +95,26 @@ describe('Cross-Edition Export Glossary v2 Compatibility & Restore Isolation', (
       { raw: '[PERSON_9]', matched: false },
       { raw: '[SSN_2]', matched: false },
     ]);
+  });
+
+  it('honors rulePack.allowFullwidthBrackets in spreadsheet preview restoration when fullwidthCompat is omitted', async () => {
+    const csv = new TextEncoder().encode('Notes\r\n"Call 【PERSON_1】 or [PERSON_1]"\r\n');
+    const parsed = await parseSpreadsheetBuffer(csv.buffer, 'notes.csv', packEn);
+    const entries: MappingEntry[] = [
+      {
+        id: 'en-1',
+        original: 'Alice',
+        normalizedKey: 'person:Alice',
+        placeholder: '[PERSON_1]',
+        category: 'person',
+        createdAt: 1,
+      },
+    ];
+
+    const enRestored = restoreSpreadsheetPreviewRows(parsed, { entries, rulePack: packEn });
+    expect(enRestored[0].rows[1][0]).toBe('Call 【PERSON_1】 or Alice');
+
+    const zhRestored = restoreSpreadsheetPreviewRows(parsed, { entries, rulePack: packZh });
+    expect(zhRestored[0].rows[1][0]).toBe('Call Alice or Alice');
   });
 });

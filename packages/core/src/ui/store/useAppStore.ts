@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { projectSpansAcrossEdit } from '../../engine/merger';
 import { getDocumentFileKind } from '../../engine/documents/textDocumentProcessor';
+import { deduplicateBatchFilename } from '../lib/utils';
 import type {
   ActiveView,
   CategoryId,
@@ -109,18 +110,6 @@ export function getOccurrenceKey(spans: RedactionSpan[], target: RedactionSpan):
   return `${target.original}::${idx}`;
 }
 
-function deduplicateDocxName(name: string, existingNames: Set<string>): string {
-  if (!existingNames.has(name)) return name;
-  const dotIdx = name.lastIndexOf('.');
-  const base = dotIdx > 0 ? name.slice(0, dotIdx) : name;
-  const ext = dotIdx > 0 ? name.slice(dotIdx) : '';
-  let n = 2;
-  while (existingNames.has(`${base} (${n})${ext}`)) {
-    n += 1;
-  }
-  return `${base} (${n})${ext}`;
-}
-
 export const useAppStore = create<AppState>((set) => ({
   activeView: 'workbench',
   locale: 'en',
@@ -185,7 +174,7 @@ export const useAppStore = create<AppState>((set) => ({
       const newItems: DocxBatchItem[] = files.map((file) => {
         const id = crypto.randomUUID();
         addedIds.push(id);
-        const uniqueName = deduplicateDocxName(file.name, existingNames);
+        const uniqueName = deduplicateBatchFilename(file.name, existingNames);
         existingNames.add(uniqueName);
         return {
           id,

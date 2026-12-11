@@ -4,6 +4,7 @@ import {
   updateSheetHeaderRegion as engineUpdateSheetHeaderRegion,
   type SpreadsheetBatchRedactionResult,
 } from '../../engine/documents/spreadsheetEngine';
+import { deduplicateBatchFilename } from '../lib/utils';
 import type {
   HeaderRegion,
   ParsedSpreadsheetFile,
@@ -70,16 +71,6 @@ interface SpreadsheetState {
   clearSpreadsheetBatch: () => void;
 }
 
-function deduplicateName(name: string, existingNames: Set<string>): string {
-  if (!existingNames.has(name)) return name;
-  const dotIdx = name.lastIndexOf('.');
-  const base = dotIdx > 0 ? name.slice(0, dotIdx) : name;
-  const ext = dotIdx > 0 ? name.slice(dotIdx) : '';
-  let n = 2;
-  while (existingNames.has(`${base} (${n})${ext}`)) n += 1;
-  return `${base} (${n})${ext}`;
-}
-
 export const useSpreadsheetStore = create<SpreadsheetState>((set) => ({
   items: [],
   activeFileId: null,
@@ -99,7 +90,7 @@ export const useSpreadsheetStore = create<SpreadsheetState>((set) => ({
       const nextItems: SpreadsheetBatchItem[] = files.map((f) => {
         const id = crypto.randomUUID();
         addedIds.push(id);
-        const uniqueName = deduplicateName(f.name, existingNames);
+        const uniqueName = deduplicateBatchFilename(f.name, existingNames);
         existingNames.add(uniqueName);
         return {
           id,
