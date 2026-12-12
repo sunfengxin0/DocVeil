@@ -2,6 +2,7 @@
   "name": "docveil-monorepo",
   "private": true,
   "version": "0.2.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "scripts": {
     "dev:zh": "pnpm --filter @docveil/app-zh dev",
@@ -10,6 +11,7 @@
     "build:en": "pnpm --filter @docveil/app-en build",
     "build": "pnpm build:zh && pnpm build:en",
     "test": "vitest run",
+    "test:rules": "vitest run tests/core-rules",
     "test:watch": "vitest",
     "typecheck": "pnpm -r typecheck && tsc --noEmit"
   },

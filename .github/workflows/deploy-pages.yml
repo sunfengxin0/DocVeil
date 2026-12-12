@@ -1,0 +1,101 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck & test
+        run: pnpm typecheck && pnpm test
+
+      - name: Cache Chinese INT8 NER model
+        id: zh-ner-cache
+        uses: actions/cache@v4
+        with:
+          path: apps/zh/public/models/zh-ner
+          key: zh-ner-v1-${{ hashFiles('scripts/export-zh-ner.py') }}
+
+      - name: Setup Python for Chinese NER export
+        if: steps.zh-ner-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Export & quantize Chinese INT8 NER model
+        if: steps.zh-ner-cache.outputs.cache-hit != 'true'
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install --extra-index-url https://download.pytorch.org/whl/cpu torch
+          python3 -m pip install "transformers>=4.44,<5" "optimum[onnxruntime]>=1.20" onnx onnxruntime
+          python3 scripts/export-zh-ner.py --output ./apps/zh/public/models/zh-ner
+
+      - name: Build Chinese edition (default root /DocVeil/)
+        env:
+          VITE_BASE_PATH: /DocVeil/
+          VITE_EDITION_SWITCH_URL: /DocVeil/en/
+          VITE_EDITION_SWITCH_LABEL: EN
+        run: pnpm build:zh
+
+      - name: Build English edition (/DocVeil/en/)
+        env:
+          VITE_BASE_PATH: /DocVeil/en/
+          VITE_MODEL_BASE_URL: https://huggingface.co
+          VITE_EDITION_SWITCH_URL: /DocVeil/
+          VITE_EDITION_SWITCH_LABEL: 中文
+        run: pnpm build:en
+
+      - name: Assemble GitHub Pages site
+        run: |
+          rm -rf pages-dist
+          mkdir -p pages-dist/en
+          cp -r apps/zh/dist/. pages-dist/
+          cp -r apps/en/dist/. pages-dist/en/
+          rm -f pages-dist/_headers pages-dist/en/_headers
+          touch pages-dist/.nojekyll
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages-dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

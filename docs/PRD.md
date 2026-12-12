@@ -1,5 +1,7 @@
 # DocVeil 产品需求文档（PRD · Web 首版 MVP · 中英双语）
 
+> **文档状态说明**：本文档记录了项目 v0.1 首版 MVP 的初始产品需求与交互设想。自 v0.2 起，项目已演进为 Monorepo 双发行版架构（中文「隐墨」+ 英文「DocVeil」）、多文档/表格批次处理及更完善的规则体系。当前现行架构、规格与规则定义请查阅 [文档中心](./README.md)、[技术方案设计](./TECHNICAL_DESIGN.md)、[脱敏规则规范基线](./rules/RULE_CATALOG.md) 及 [docs/specs/](./specs/monorepo-regional-edition-architecture.md)。
+
 ## 一、产品定位与核心原则
 
 **DocVeil** 是一款**纯浏览器本地运行**的中英双语文本、Word 与 Excel 文档脱敏工具，聚焦**「发给 AI 前脱敏（支持文本复制与无损文件导出）→ 收到 AI 回复后选择性还原」**的单闭环工作流。
