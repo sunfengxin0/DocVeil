@@ -11,6 +11,17 @@ import {
 } from './alert-dialog';
 import { buttonVariants } from './button';
 import { cn } from '../../lib/utils';
+import { getActiveEdition, getEditionMessages } from '../../edition/context';
+import { useAppStore } from '../../store/useAppStore';
+
+function useOptionalCancelLabel(): string {
+  const locale = useAppStore((s) => s.locale);
+  try {
+    return getEditionMessages(getActiveEdition(), locale).cancel;
+  } catch {
+    return 'Cancel';
+  }
+}
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -29,12 +40,15 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
-  cancelLabel = 'Cancel',
+  cancelLabel,
   variant = 'default',
   hideCancel = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const fallbackCancelLabel = useOptionalCancelLabel();
+  const resolvedCancelLabel = cancelLabel ?? fallbackCancelLabel;
+
   const iconColor =
     variant === 'danger'
       ? 'text-destructive'
@@ -62,9 +76,9 @@ export function ConfirmDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        <AlertDialogFooter className="pt-1">
           {!hideCancel && (
-            <AlertDialogCancel onClick={onCancel}>{cancelLabel}</AlertDialogCancel>
+            <AlertDialogCancel onClick={onCancel}>{resolvedCancelLabel}</AlertDialogCancel>
           )}
           <AlertDialogAction
             onClick={onConfirm}

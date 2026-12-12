@@ -59,7 +59,7 @@ function renderHighlightedSlice(
         key={`${keyPrefix}-h-${hStart}-${i}`}
         className={cn(
           'rounded-xs px-0.5 transition-colors',
-          getCategoryColor(h.category, rulePack).tint,
+          getCategoryColor(h.category, rulePack).restoreHighlight,
         )}
       >
         {text.slice(hStart, hEnd)}
@@ -137,6 +137,7 @@ export function TextDocumentRestorePreview({
                 highlights,
                 highlightRestored,
                 key,
+                rulePack,
               )}
             </span>
           );
@@ -153,6 +154,7 @@ export function TextDocumentRestorePreview({
                 highlights,
                 highlightRestored,
                 key,
+                rulePack,
               )}
             </code>
           );
@@ -193,7 +195,7 @@ export function TextDocumentRestorePreview({
                   alt={node.alt}
                   className="max-h-80 max-w-full rounded-md border border-border object-contain"
                 />
-                {node.alt && <span className="text-[12px] text-muted-foreground">{node.alt}</span>}
+                {node.alt && <span className="text-[13px] text-muted-foreground">{node.alt}</span>}
               </span>
             );
           }
@@ -222,11 +224,12 @@ export function TextDocumentRestorePreview({
                     highlights,
                     highlightRestored,
                     `${key}-alt`,
+                    rulePack,
                   )}
                 </span>
               )}
               {node.srcEnd > node.srcStart && (
-                <span className="break-all font-mono text-[12px]">
+                <span className="break-all font-mono text-[13px]">
                   {renderHighlightedSlice(
                     restoredText,
                     node.srcStart,
@@ -234,6 +237,7 @@ export function TextDocumentRestorePreview({
                     highlights,
                     highlightRestored,
                     `${key}-src`,
+                    rulePack,
                   )}
                 </span>
               )}
@@ -277,7 +281,7 @@ export function TextDocumentRestorePreview({
           return (
             <div key={key} className="my-3 overflow-hidden rounded-lg border border-border bg-muted/50">
               {block.language && (
-                <div className="border-b border-border bg-muted/70 px-3 py-1 font-mono text-[12px] text-muted-foreground">
+                <div className="border-b border-border bg-muted/70 px-3 py-1 font-mono text-[13px] text-muted-foreground">
                   {block.language}
                 </div>
               )}
@@ -290,6 +294,7 @@ export function TextDocumentRestorePreview({
                     highlights,
                     highlightRestored,
                     key,
+                    rulePack,
                   )}
                 </code>
               </pre>
@@ -392,6 +397,7 @@ export function TextDocumentRestorePreview({
               highlights,
               highlightRestored,
               'md-fm-restore',
+              rulePack,
             )}
           </pre>
         </div>

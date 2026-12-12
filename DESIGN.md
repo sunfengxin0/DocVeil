@@ -1,14 +1,14 @@
 ---
 version: alpha
-name: DocVeil Refined Indigo
-description: Local-first bilingual document redaction workbench built on cool slate neutrals, refined indigo accents, and shadcn/ui primitives.
+name: DocVeil Warm Paper & Ink Veil
+description: Local-first bilingual document redaction workbench built on warm archival paper neutrals, deep ink-blue accents, and a restrained 4-family editorial category palette.
 ---
 
 # DocVeil Design System
 
 ## Overview
 
-DocVeil (隐墨) is a 100% browser-local bilingual AI document redaction and restoration workbench. Its aesthetic direction, **Refined Indigo & Slate**, pairs crisp cool neutral sheets with high-clarity indigo interactive highlights for rapid scanning and verification.
+DocVeil (隐墨) is a 100% browser-local bilingual AI document redaction and restoration workbench. Its aesthetic direction, **Warm Paper & Ink Veil**, pairs warm archival paper surfaces with deep editorial ink accents for calm, high-clarity scanning and verification.
 
 - **Audience & tone**: Legal teams, researchers, engineers, and everyday knowledge workers handling sensitive Chinese and English documents prior to external AI review. The interface feels calm, trustworthy, transparent, and immediate.
 - **Format commitment**: As a focused utility workbench, DocVeil opens directly into the live two-pane workspace (`WorkbenchPage` / `RestorePage`) with zero marketing hero banners or decorative telemetry.
@@ -16,41 +16,52 @@ DocVeil (隐墨) is a 100% browser-local bilingual AI document redaction and res
 
 ## Colors
 
-The palette is anchored in cool slate neutrals, crisp white document sheets, deep slate-ink typography, and a single vibrant **Refined Indigo** (`#4F46E5`) primary accent reserved for redaction actions and active controls. Semantic colors (success green, warning amber, destructive crimson) appear exclusively for genuine verification status, model loading alerts, unmatched tokens, and destructive confirmations.
+The palette is anchored in warm paper neutrals, crisp white document sheets, deep charcoal-ink typography, and a restrained **Ink Blue** (`#1F4B6E`) primary accent reserved for primary redaction actions and active controls. Semantic colors (pine green, warm amber, garnet crimson) appear exclusively for genuine verification status, model loading alerts, unmatched tokens, and destructive confirmations.
 
-- **Primary (`#4F46E5`)**: Refined Indigo used for primary actions, active redaction badges, checkboxes, switches, and focus rings.
-- **Secondary (`#F1F5F9`)**: Cool slate recess for segmented tab rails, subtle counters, and secondary action surfaces.
-- **Neutral / Surface (`#F8FAFC` & `#FFFFFF`)**: `#F8FAFC` forms the outer workbench canvas; `#FFFFFF` forms crisp editing and review sheets separated by `1px` hairline borders (`#E2E8F0`).
-- **On-Surface (`#0F172A` & `#475569`)**: Deep slate ink for primary text (`17.4:1` on white) and slate gray for muted labels (`7.6:1` on white, exceeding WCAG AA `4.5:1`).
+- **Primary (`#1F4B6E`)**: Ink Blue used for primary actions, active badges, checkboxes, switches, and focus rings (`#173B57` on hover).
+- **Secondary (`#EFECE6`)**: Warm paper recess for segmented tab rails, subtle counters, and secondary action surfaces.
+- **Neutral / Surface (`#F6F5F2` & `#FFFFFF`)**: `#F6F5F2` forms the outer workbench canvas; `#FFFFFF` forms crisp editing and review sheets separated by `1px` hairline borders (`#E4E0D8`).
+- **On-Surface (`#171614` & `#5C5852`)**: Deep charcoal ink for primary text (`18.1:1` on white) and warm stone gray for muted labels (`7.0:1` on white, exceeding WCAG AA `4.5:1`).
 
 ```yaml
 colors:
-  primary: "#4F46E5"
+  primary: "#1F4B6E"
   on-primary: "#FFFFFF"
-  primary-hover: "#4338CA"
-  secondary: "#F1F5F9"
-  on-secondary: "#0F172A"
-  neutral: "#F8FAFC"
-  surface: "#F8FAFC"
-  on-surface: "#0F172A"
-  on-surface-muted: "#475569"
+  primary-hover: "#173B57"
+  secondary: "#EFECE6"
+  on-secondary: "#171614"
+  neutral: "#F6F5F2"
+  surface: "#F6F5F2"
+  on-surface: "#171614"
+  on-surface-muted: "#5C5852"
   surface-container: "#FFFFFF"
-  surface-container-low: "#F1F5F9"
-  border: "#E2E8F0"
-  input-border: "#CBD5E1"
-  accent: "#EEF2FF"
-  on-accent: "#3730A3"
-  success: "#15803D"
-  success-subtle: "#F0FDF4"
-  success-border: "#BBF7D0"
-  warning: "#A16207"
-  warning-subtle: "#FEFCE8"
-  warning-border: "#FDE68A"
-  error: "#DC2626"
+  surface-container-low: "#EFECE6"
+  border: "#E4E0D8"
+  input-border: "#CFC9BE"
+  accent: "#EAF1F7"
+  on-accent: "#163A56"
+  success: "#1B6B46"
+  success-subtle: "#EDF7F1"
+  success-border: "#BCE0CB"
+  warning: "#92570D"
+  warning-subtle: "#FDF6E9"
+  warning-border: "#F0D5A3"
+  error: "#B92B27"
   on-error: "#FFFFFF"
-  error-subtle: "#FEF2F2"
-  error-border: "#FECACA"
+  error-subtle: "#FDF1F0"
+  error-border: "#F3C4C2"
 ```
+
+### 4-Family Editorial Category Palette
+
+Entity highlights and filter pills collapse the 11 backward-compatible `CategoryColorToken` keys (`PALETTE` in `packages/core/src/engine/categoryColors.ts`) into **4 low-saturation editorial ink families**, each providing `tag`, `tint`, `restoreHighlight` (higher-contrast tint + subtle bottom border for Restore preview), `filterInactive`, `filterActive`, `dot`, `text`, and `docxFill`:
+
+| Family | Mapped Tokens | Active Fill | Tag Surface / Text | OOXML `docxFill` |
+| --- | --- | --- | --- | --- |
+| **Ink Blue** | `indigo`, `violet`, `blue` | `#1F4B6E` | `#E6EFF6` / `#1A4363` | `DCE8F2` |
+| **Garnet / Terracotta** | `rose`, `pink`, `fuchsia` | `#9C3633` | `#F6E6E5` / `#8D2D2A` | `F5E1E0` |
+| **Warm Ochre / Bronze** | `amber`, `orange` | `#8F5912` | `#F6EBD7` / `#7C4C0E` | `F6EBD4` |
+| **Sage / Pine** | `emerald`, `cyan`, `slate` | `#1F6A49` | `#E3F0EA` / `#1B5E41` | `DCEEE8` |
 
 ## Typography
 
@@ -121,9 +132,9 @@ spacing:
 
 ## Elevation & Depth
 
-Visual hierarchy relies on **tonal surface layering** and crisp **`1px` hairline borders** (`#E2E8F0`) rather than heavy drop shadows:
+Visual hierarchy relies on **tonal surface layering** and crisp **`1px` hairline borders** (`#E4E0D8`) rather than heavy drop shadows:
 
-- **Base layer (`#F8FAFC`)**: Application canvas and secondary review/preview background.
+- **Base layer (`#F6F5F2`)**: Application canvas and secondary review/preview background.
 - **Sheet layer (`#FFFFFF`)**: Primary editing panes, navigation header, toolbars, and rule cards.
 - **Floating layer (`#FFFFFF` + `shadow-lg` / `shadow-xl`)**: Reserved strictly for transient overlays that sit above the document plane, including inline selection/edit popovers, `Dialog`, `AlertDialog`, `Sheet` drawer, `Select` menus, and copy-confirmation toasts.
 
@@ -170,7 +181,7 @@ motion:
 - **Tone of voice**: Calm, direct, and factual. State what happens locally and never use hype, exclamation marks, or promotional filler.
 - **Capitalization**: Sentence case across all English labels, headings, buttons, and tooltips (e.g., `Import file`, `Copy redacted`, `Verify 100% local-only execution`).
 - **Terminology**: Use consistent bilingual domain terms: `映射本` / `Vault` for stored placeholder mappings, `脱敏工作台` / `Redact` for the redaction workspace, `结果还原` / `Restore` for restoring AI replies, and `白名单` / `Whitelist` for exclusions.
-- **Button and action labels**: Use concise verb phrases naming the concrete outcome (`复制脱敏文本` / `Copy Redacted`, `导出 JSON` / `Export JSON`, `确认清空` / `Confirm Clear`, `标记脱敏` / `Redact`), avoiding vague labels like `OK` or `Submit`.
+- **Button and action labels**: Use concise verb phrases naming the concrete outcome (`复制脱敏文本` / `Copy redacted`, `导出 JSON` / `Export JSON`, `确认清空` / `Confirm clear`, `标记脱敏` / `Redact`), avoiding vague labels like `OK` or `Submit`.
 - **Empty, loading, and error states**: Explain what belongs in empty containers and keep rules/dictionary mode usable immediately while the local ONNX NER model downloads. Errors name the cause directly (e.g., unsupported file format or conflicting placeholder) and offer an immediate recovery action.
 - **Numbers and units**: Render all counts, byte sizes, progress percentages, and line totals with `tabular-nums` and separate values from units with a space (`12.4 KB`, `3 / 8`).
 
@@ -227,8 +238,8 @@ components:
 ## Do's and Don'ts
 
 - **Do** keep all font families strictly local (system UI and system monospace) so DevTools Network stays at zero external requests.
-- **Do** reserve `#4F46E5` (`primary`) for primary CTA buttons, active filter pills, and redacted tokens so visual priority remains unmistakable.
-- **Do** maintain WCAG AA contrast (`>= 4.5:1`) for all muted text (`#475569` on `#FFFFFF` and `#F8FAFC`) and semantic status banners.
+- **Do** reserve `#1F4B6E` (`primary`) for primary CTA buttons, active filter pills, and focus rings so visual priority remains unmistakable.
+- **Do** maintain WCAG AA contrast (`>= 4.5:1`) for all muted text (`#5C5852` on `#FFFFFF` and `#F6F5F2`) and semantic status banners.
 - **Do** use `tabular-nums` for every dynamic counter, character total, and match ratio.
 - **Don't** add external `<link>` font requests, CDN assets, or remote icons.
 - **Don't** use `transition-all`; always declare explicit CSS transition properties (`transition-colors`, `transition-transform`, `transition-opacity`).

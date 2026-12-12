@@ -11,7 +11,14 @@ export {
   isStandaloneCnAdminRegion,
   mapChineseNerLabel,
 } from './ner';
-export { isValidChineseIdCard, isValidUscc } from './validators';
+export {
+  isValidChineseIdCard,
+  isValidCnBizRegNo,
+  isValidCnOrgCode,
+  isValidCnPatentNo,
+  isValidHkId,
+  isValidUscc,
+} from './validators';
 
 export const zhEditionConfig: EditionConfig = {
   editionId: 'yinmo',

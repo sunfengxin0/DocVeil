@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   Download,
   FileSpreadsheet,
   Loader2,
@@ -15,7 +17,15 @@ import {
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../ui/select';
 import { Switch } from '../ui/switch';
+import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { VirtualizedSheetTable } from '../spreadsheet/VirtualizedSheetTable';
 import { useAppStore } from '../../store/useAppStore';
@@ -88,10 +98,35 @@ export function SpreadsheetWorkbench() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const parsingIdsRef = useRef<Set<string>>(new Set());
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [isExporting, setIsExporting] = useState(false);
   const [vaultCommitModalOpen, setVaultCommitModalOpen] = useState(false);
+  const [backConfirmOpen, setBackConfirmOpen] = useState(false);
+  const [policiesExpanded, setPoliciesExpanded] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const showNotice = useCallback((msg: string | null) => {
+    if (noticeTimerRef.current !== null) {
+      clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    setNotice(msg);
+    if (msg) {
+      noticeTimerRef.current = setTimeout(() => {
+        setNotice(null);
+        noticeTimerRef.current = null;
+      }, 6000);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeItem = useMemo(
     () => items.find((i) => i.id === activeFileId) ?? items[0] ?? null,
@@ -252,7 +287,7 @@ export function SpreadsheetWorkbench() {
       }
     }
     if (legacy.length > 0) {
-      setNotice(
+      showNotice(
         formatMessage(t.sheetLegacyFormatWarning, {
           files: legacy.join(t.restoreListSeparator),
         }),
@@ -294,7 +329,7 @@ export function SpreadsheetWorkbench() {
       );
       triggerBrowserDownload(bundle.blob, bundle.filename);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : t.sheetExportFailedFallback);
+      showNotice(err instanceof Error ? err.message : t.sheetExportFailedFallback);
     } finally {
       setIsExporting(false);
     }
@@ -312,6 +347,10 @@ export function SpreadsheetWorkbench() {
   const hasFormatPreserving = Boolean(
     activeSheet?.columns.some((c) => c.policy === 'format_preserving'),
   );
+  const activePolicyCount = useMemo(
+    () => (activeSheet ? activeSheet.columns.filter((c) => c.policy !== 'keep').length : 0),
+    [activeSheet],
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -328,74 +367,81 @@ export function SpreadsheetWorkbench() {
       />
 
       {/* Top file switcher & global batch actions */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2 text-[13px]">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5 text-[13px]">
+        <div className="flex min-w-[280px] flex-1 items-center gap-1.5 sm:min-w-[340px]">
           <Button
             type="button"
             variant="ghost"
             size="xs"
+            className="shrink-0"
             onClick={() => {
-              clearSpreadsheetBatch();
-              setInputMode('text');
+              if (items.length > 0) {
+                setBackConfirmOpen(true);
+              } else {
+                clearSpreadsheetBatch();
+                setInputMode('text');
+              }
             }}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             {t.sheetBack}
           </Button>
 
-          {items.map((item) => {
-            const isActive = item.id === activeItem?.id;
-            return (
-              <div
-                key={item.id}
-                onClick={() => setActiveFileId(item.id)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setActiveFileId(item.id);
-                  }
-                }}
-                className={cn(
-                  'flex max-w-[220px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 transition-colors',
-                  isActive
-                    ? 'border-primary/40 bg-primary/8 font-medium text-foreground'
-                    : 'border-transparent text-muted-foreground hover:bg-muted',
-                )}
-              >
-                {item.status === 'parsing' ? (
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
-                ) : item.status === 'error' ? (
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
-                ) : (
-                  <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                )}
-                <span className="truncate" title={item.name}>
-                  {item.name}
-                </span>
-                {item.parsed && (
-                  <span className="shrink-0 rounded bg-muted px-1.5 font-mono text-[13px] text-muted-foreground tabular-nums">
-                    {formatMessage(t.sheetRowCountBadge, {
-                      count: item.parsed.totalRows.toLocaleString(),
-                    })}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    removeSpreadsheetFile(item.id);
-                    if (items.length <= 1) setInputMode('text');
+          <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
+            {items.map((item) => {
+              const isActive = item.id === activeItem?.id;
+              return (
+                <div
+                  key={item.id}
+                  onClick={() => setActiveFileId(item.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setActiveFileId(item.id);
+                    }
                   }}
-                  className="ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                  aria-label="Remove"
+                  className={cn(
+                    'flex max-w-[220px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 transition-colors',
+                    isActive
+                      ? 'border-primary/40 bg-primary/8 font-medium text-foreground'
+                      : 'border-transparent text-muted-foreground hover:bg-muted',
+                  )}
                 >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            );
-          })}
+                  {item.status === 'parsing' ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+                  ) : item.status === 'error' ? (
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
+                  ) : (
+                    <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  )}
+                  <span className="truncate" title={item.name}>
+                    {item.name}
+                  </span>
+                  {item.parsed && (
+                    <span className="shrink-0 rounded bg-muted px-1.5 font-mono text-[13px] text-muted-foreground tabular-nums">
+                      {formatMessage(t.sheetRowCountBadge, {
+                        count: item.parsed.totalRows.toLocaleString(),
+                      })}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeSpreadsheetFile(item.id);
+                      if (items.length <= 1) setInputMode('text');
+                    }}
+                    className="ml-0.5 cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                    aria-label={t.removeAria}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
 
           <Button
             type="button"
@@ -410,7 +456,7 @@ export function SpreadsheetWorkbench() {
         </div>
 
         {/* Global switches & Export */}
-        <div className="flex shrink-0 flex-wrap items-center gap-3">
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
           <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-foreground select-none">
             <Switch
               checked={shufflePlaceholderOrder}
@@ -436,38 +482,15 @@ export function SpreadsheetWorkbench() {
             <span>{t.sheetIncludeGlossary}</span>
           </label>
 
-          <div
-            role="group"
-            aria-label={t.sheetPreviewModeAria}
-            className="inline-flex items-center rounded-md border border-border bg-muted/50 p-0.5 text-[13px]"
+          <Tabs
+            value={previewMode}
+            onValueChange={(value) => setPreviewMode(value as 'redacted' | 'original')}
           >
-            <button
-              type="button"
-              onClick={() => setPreviewMode('redacted')}
-              aria-pressed={previewMode === 'redacted'}
-              className={cn(
-                'cursor-pointer rounded px-2.5 py-1 transition-colors',
-                previewMode === 'redacted'
-                  ? 'bg-card font-medium text-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {t.sheetPreviewRedacted}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreviewMode('original')}
-              aria-pressed={previewMode === 'original'}
-              className={cn(
-                'cursor-pointer rounded px-2.5 py-1 transition-colors',
-                previewMode === 'original'
-                  ? 'bg-card font-medium text-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {t.sheetPreviewOriginal}
-            </button>
-          </div>
+            <TabsList aria-label={t.sheetPreviewModeAria}>
+              <TabsTrigger value="redacted">{t.sheetPreviewRedacted}</TabsTrigger>
+              <TabsTrigger value="original">{t.sheetPreviewOriginal}</TabsTrigger>
+            </TabsList>
+          </Tabs>
 
           <Button
             type="button"
@@ -488,7 +511,12 @@ export function SpreadsheetWorkbench() {
       {notice && (
         <div className="flex items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-4 py-1.5 text-[13px] text-warning">
           <span>{notice}</span>
-          <button type="button" onClick={() => setNotice(null)}>
+          <button
+            type="button"
+            onClick={() => showNotice(null)}
+            className="cursor-pointer rounded p-0.5 text-warning hover:bg-warning/15"
+            aria-label={t.dismissAria}
+          >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -496,7 +524,7 @@ export function SpreadsheetWorkbench() {
 
       {/* Sheet tabs + Header Region controls */}
       {activeItem?.parsed && activeSheet && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-[13px]">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-1 text-[13px]">
           <div className="flex items-center gap-1 overflow-x-auto">
             {activeItem.parsed.sheets.map((s, idx) => (
               <button
@@ -601,25 +629,47 @@ export function SpreadsheetWorkbench() {
                 </span>
               </label>
             )}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => setPoliciesExpanded((prev) => !prev)}
+              aria-expanded={policiesExpanded}
+              className="gap-1.5"
+            >
+              {policiesExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+              )}
+              <span>{policiesExpanded ? t.sheetTogglePoliciesHide : t.sheetTogglePoliciesShow}</span>
+              <span className="text-muted-foreground tabular-nums">
+                {formatMessage(t.sheetPoliciesCount, {
+                  active: activePolicyCount,
+                  total: activeSheet.columns.length,
+                })}
+              </span>
+            </Button>
           </div>
         </div>
       )}
 
       {/* Column Policy configuration bar */}
-      {activeItem?.parsed && activeSheet && (
+      {activeItem?.parsed && activeSheet && policiesExpanded && (
         <div className="shrink-0 border-b border-border bg-card">
           {hasFormatPreserving && (
-            <p className="border-b border-border/60 bg-primary/5 px-3 py-1.5 text-[13px] text-muted-foreground">
+            <p className="border-b border-border/60 bg-primary/5 px-3 py-1 text-[13px] text-muted-foreground">
               {t.sheetFormatPreservingHint}
             </p>
           )}
-          <div className="overflow-x-auto px-3 py-2">
-            <div className="flex gap-2">
+          <div className="overflow-x-auto px-3 py-1.5">
+            <div className="flex gap-1.5">
               {activeSheet.columns.map((col) => (
                 <div
                   key={col.colIndex}
                   className={cn(
-                    'flex w-56 shrink-0 flex-col gap-1.5 rounded-md border p-2 text-[13px]',
+                    'flex w-56 shrink-0 flex-col gap-1 rounded-md border p-1.5 text-[13px]',
                     col.warning
                       ? 'border-warning-border bg-warning-subtle/40'
                       : col.policy !== 'keep'
@@ -645,10 +695,10 @@ export function SpreadsheetWorkbench() {
                     )}
                   </div>
 
-                  <select
+                  <Select
                     value={col.policy}
-                    onChange={(e) => {
-                      const nextPolicy = e.target.value as ColumnPolicyType;
+                    onValueChange={(value) => {
+                      const nextPolicy = value as ColumnPolicyType;
                       updateColumnConfig(activeItem.id, activeItem.activeSheetIndex, col.colIndex, {
                         policy: nextPolicy,
                         ...(nextPolicy === 'format_preserving' && !col.transformKind
@@ -659,20 +709,24 @@ export function SpreadsheetWorkbench() {
                           : {}),
                       });
                     }}
-                    className="h-7 rounded border border-border bg-background px-1.5 text-[13px] text-foreground outline-none"
                   >
-                    <option value="redact_column">{t.sheetPolicyRedactColumn}</option>
-                    <option value="format_preserving">{t.sheetPolicyFormatPreserving}</option>
-                    <option value="content_scan">{t.sheetPolicyContentScan}</option>
-                    <option value="keep">{t.sheetPolicyKeep}</option>
-                  </select>
+                    <SelectTrigger className="h-7 bg-card text-[13px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="redact_column">{t.sheetPolicyRedactColumn}</SelectItem>
+                      <SelectItem value="format_preserving">{t.sheetPolicyFormatPreserving}</SelectItem>
+                      <SelectItem value="content_scan">{t.sheetPolicyContentScan}</SelectItem>
+                      <SelectItem value="keep">{t.sheetPolicyKeep}</SelectItem>
+                    </SelectContent>
+                  </Select>
 
                   {col.policy === 'redact_column' && (
                     <div className="flex items-center gap-1">
-                      <select
+                      <Select
                         value={col.category}
-                        onChange={(e) => {
-                          const cat = e.target.value as CategoryId;
+                        onValueChange={(value) => {
+                          const cat = value as CategoryId;
                           updateColumnConfig(
                             activeItem.id,
                             activeItem.activeSheetIndex,
@@ -685,17 +739,21 @@ export function SpreadsheetWorkbench() {
                             },
                           );
                         }}
-                        className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-1.5 text-[13px] text-foreground"
                       >
-                        <option value="custom">{t.sheetCustomPrefixOption}</option>
-                        {rulePack.categories
-                          .filter((c) => c.id !== 'custom')
-                          .map((def) => (
-                            <option key={def.id} value={def.id}>
-                              {def.label}
-                            </option>
-                          ))}
-                      </select>
+                        <SelectTrigger className="h-7 min-w-0 flex-1 bg-card text-[13px]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="custom">{t.sheetCustomPrefixOption}</SelectItem>
+                          {rulePack.categories
+                            .filter((c) => c.id !== 'custom')
+                            .map((def) => (
+                              <SelectItem key={def.id} value={def.id}>
+                                {def.label}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
                       {col.category === 'custom' && (
                         <Input
                           value={col.customPrefix ?? col.semanticHeader}
@@ -715,18 +773,22 @@ export function SpreadsheetWorkbench() {
                   )}
 
                   {col.policy === 'format_preserving' && (
-                    <select
+                    <Select
                       value={col.transformKind ?? 'affine_number'}
-                      onChange={(e) =>
+                      onValueChange={(value) =>
                         updateColumnConfig(activeItem.id, activeItem.activeSheetIndex, col.colIndex, {
-                          transformKind: e.target.value as FormatPreservingKind,
+                          transformKind: value as FormatPreservingKind,
                         })
                       }
-                      className="h-7 rounded border border-border bg-background px-1.5 text-[13px] text-foreground"
                     >
-                      <option value="affine_number">{t.sheetTransformAffine}</option>
-                      <option value="date_shift">{t.sheetTransformDateShift}</option>
-                    </select>
+                      <SelectTrigger className="h-7 bg-card text-[13px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="affine_number">{t.sheetTransformAffine}</SelectItem>
+                        <SelectItem value="date_shift">{t.sheetTransformDateShift}</SelectItem>
+                      </SelectContent>
+                    </Select>
                   )}
 
                   {col.policy === 'content_scan' && (
@@ -791,7 +853,7 @@ export function SpreadsheetWorkbench() {
       </div>
 
       {/* Footer status strip */}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-muted/40 px-4 py-1.5 text-[13px] text-muted-foreground">
+      <div className="flex h-8 shrink-0 items-center justify-between gap-3 border-t border-border bg-muted/35 px-3 text-[13px] text-muted-foreground sm:px-4">
         <span>
           {activeSheet
             ? formatMessage(t.sheetFooterDimensions, {
@@ -822,6 +884,21 @@ export function SpreadsheetWorkbench() {
           </span>
         ) : null}
       </div>
+
+      {/* Confirm returning to text mode and clearing spreadsheet batch */}
+      <ConfirmDialog
+        open={backConfirmOpen}
+        title={t.sheetBackConfirmTitle}
+        description={t.sheetBackConfirmDesc}
+        confirmLabel={t.sheetBackConfirmAction}
+        cancelLabel={t.cancel}
+        onConfirm={() => {
+          setBackConfirmOpen(false);
+          clearSpreadsheetBatch();
+          setInputMode('text');
+        }}
+        onCancel={() => setBackConfirmOpen(false)}
+      />
 
       {/* > 1,000 entries Mapping Vault commit confirmation dialog (ADR-0005) */}
       <ConfirmDialog

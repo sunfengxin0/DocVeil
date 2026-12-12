@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SourcePane } from '../components/workbench/SourcePane';
 import { DocxBatchSidebar } from '../components/workbench/DocxBatchSidebar';
 import { ReviewPane } from '../components/workbench/ReviewPane';
@@ -23,6 +23,7 @@ import {
 import { expandManualMarks } from '../../engine/documents/manualMarks';
 import { getEngineWorker } from '../worker/workerClient';
 import { formatMessage, useEdition, useMessages } from '../edition/context';
+import { cn } from '../lib/utils';
 import type { CategoryId, RedactionSpan } from '../../types';
 
 export function WorkbenchPage() {
@@ -42,6 +43,7 @@ export function WorkbenchPage() {
   const { enabledRules, whitelistRaw, customTermsRaw } = useRulesStore();
   const allocateDraftPlaceholder = useMappingStore((s) => s.allocateDraftPlaceholder);
 
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const prevNerRef = useRef<{ text: string; hits: RawDetection[] }>({ text: '', hits: [] });
   const lastWorkerInputsRef = useRef<{
     sourceText: string;
@@ -422,15 +424,25 @@ export function WorkbenchPage() {
 
   if (inputMode === 'docx_batch') {
     return (
-      <div className="grid h-full grid-cols-1 lg:grid-cols-[268px_minmax(0,1fr)]">
-        <DocxBatchSidebar />
+      <div
+        className={cn(
+          'grid h-full min-h-0 grid-cols-1 lg:grid-rows-1',
+          sidebarCollapsed
+            ? 'grid-rows-[auto_minmax(0,1fr)] lg:grid-cols-[44px_minmax(0,1fr)]'
+            : 'grid-rows-[minmax(160px,38%)_minmax(0,1fr)] lg:grid-cols-[268px_minmax(0,1fr)]',
+        )}
+      >
+        <DocxBatchSidebar
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        />
         <ReviewPane />
       </div>
     );
   }
 
   return (
-    <div className="grid h-full grid-cols-1 lg:grid-cols-2">
+    <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-2 lg:grid-rows-1">
       <SourcePane />
       <ReviewPane />
     </div>

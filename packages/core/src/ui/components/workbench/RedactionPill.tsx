@@ -1,3 +1,4 @@
+import { Pencil } from 'lucide-react';
 import { getCategoryColor } from '../../../engine/categoryColors';
 import { formatMessage, useEdition, useMessages } from '../../edition/context';
 import { cn } from '../../lib/utils';
@@ -56,41 +57,57 @@ export function RedactionPill({
         }
       }}
       className={cn(
-        'mx-0.5 inline cursor-pointer rounded-sm px-1 py-0.5 leading-[1.45] transition-colors duration-150 [box-decoration-break:clone] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
+        'group/pill inline cursor-pointer rounded-sm px-1.5 py-0.5 leading-[1.45] transition-colors duration-150 [box-decoration-break:clone] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
         dimmed && 'opacity-30',
         span.enabled
           ? color.tint
-          : 'border border-dashed border-border bg-muted/45 text-foreground hover:bg-muted/80',
+          : 'bg-muted/50 text-muted-foreground underline decoration-dashed decoration-muted-foreground/50 underline-offset-4 hover:bg-muted/80',
       )}
     >
       {span.enabled ? (
         <>
           <span
-            data-redaction-placeholder="true"
-            className={cn(
-              'mr-1 inline-block rounded-sm px-1 py-0 font-mono text-[13px] font-medium whitespace-nowrap align-baseline leading-[1.35] select-none',
-              color.tag,
-            )}
-          >
-            {span.placeholder}
-          </span>
-          <span
             data-char-start={span.start}
             data-char-end={span.end}
-            className="text-[13px] text-muted-foreground"
+            className="text-sm font-medium text-foreground"
           >
             {span.original}
+          </span>
+          <span className="whitespace-nowrap select-none">
+            {'\u00A0'}
+            <span
+              data-redaction-placeholder="true"
+              className={cn(
+                'font-mono text-xs font-normal whitespace-nowrap align-baseline',
+                color.placeholder,
+              )}
+            >
+              {span.placeholder}
+            </span>
           </span>
         </>
       ) : (
         <span
           data-char-start={span.start}
           data-char-end={span.end}
-          className="text-[13px] text-foreground"
+          className="text-sm text-foreground"
         >
           {span.original}
         </span>
       )}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          const pillEl = e.currentTarget.closest('[data-span-id]') as HTMLElement | null;
+          if (pillEl) onEdit(span, pillEl);
+        }}
+        title={t.editOrWhitelistTitle}
+        aria-label={t.editOrWhitelistTitle}
+        className="ml-0 inline-flex h-4 w-0 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-sm align-middle text-muted-foreground opacity-0 transition-[width,margin,opacity] duration-150 select-none group-hover/pill:ml-1 group-hover/pill:w-4 group-hover/pill:opacity-100 group-focus-within/pill:ml-1 group-focus-within/pill:w-4 group-focus-within/pill:opacity-100 hover:bg-background/80 hover:text-foreground focus-visible:ml-1 focus-visible:w-4 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Pencil className="h-3 w-3" />
+      </button>
     </span>
   );
 }

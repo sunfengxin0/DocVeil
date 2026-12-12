@@ -349,9 +349,10 @@ describe('OOXML restore writeback, three-layer priority, and restore export bund
     const previewXml = await previewZip.file('word/document.xml')?.async('string');
     expect(previewXml).toBeDefined();
 
-    // Person -> indigo (E0E7FF), Organization -> violet (EDE9FE)
-    expect(previewXml).toContain('w:fill="E0E7FF"');
-    expect(previewXml).toContain('w:fill="EDE9FE"');
+    // Person -> indigo (INK_BLUE: DCE8F2), Organization -> violet (INK_BLUE: DCE8F2)
+    expect(previewXml).toContain('w:fill="DCE8F2"');
+    const fillMatches = previewXml!.match(/w:fill="DCE8F2"/g) ?? [];
+    expect(fillMatches.length).toBeGreaterThanOrEqual(2);
     // Start Run bold style preserved on highlighted runs, surrounding text intact
     expect(previewXml).toContain('>行内张总</w:t>');
     expect(previewXml).toContain('>词表星辰有限公司</w:t>');

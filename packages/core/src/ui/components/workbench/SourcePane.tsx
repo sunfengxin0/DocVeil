@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Upload, Sparkles, Eraser, X } from 'lucide-react';
+import { Upload, FileText, Eraser, X } from 'lucide-react';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Button } from '../ui/button';
 import { ManualMarkPopover } from './ManualMarkPopover';
@@ -121,6 +121,7 @@ export function SourcePane() {
   const {
     inputMode,
     sourceText,
+    isDemoContent,
     docxBatch,
     setSourceText,
     addDocxFiles,
@@ -136,6 +137,8 @@ export function SourcePane() {
     | null
     | { type: 'unsupported'; detail?: string }
     | { type: 'replace_with_docx'; files: File[] }
+    | { type: 'replace_with_sheet'; files: File[] }
+    | { type: 'replace_with_demo' }
   >(null);
 
   const showNotice = (msg: string) => {
@@ -158,8 +161,9 @@ export function SourcePane() {
           el.scrollTop = Math.round(event.ratio * maxScroll);
         }
       } else if (event.type === 'text_range') {
-        el.focus({ preventScroll: true });
-        el.setSelectionRange(event.start, event.end);
+        if (document.activeElement === el) {
+          el.setSelectionRange(event.start, event.end);
+        }
         const measured = measureTextareaSelection(el, event.start, event.end);
         if (measured) {
           const desiredTop = Math.max(
@@ -353,12 +357,16 @@ export function SourcePane() {
     }
 
     if (validSpreadsheets.length > 0) {
+      if (sourceText.trim().length > 0 || docxBatch.length > 0) {
+        setFileDialog({ type: 'replace_with_sheet', files: validSpreadsheets });
+        return;
+      }
       await applySpreadsheetFiles(validSpreadsheets);
       return;
     }
 
     if (validDocs.length > 0) {
-      if (sourceText) {
+      if (sourceText.trim().length > 0 || docxBatch.length > 0) {
         setFileDialog({ type: 'replace_with_docx', files: validDocs });
         return;
       }
@@ -367,10 +375,18 @@ export function SourcePane() {
     }
   };
 
+  const handleFillDemoClick = () => {
+    if (sourceText.trim().length > 0 || docxBatch.length > 0) {
+      setFileDialog({ type: 'replace_with_demo' });
+      return;
+    }
+    setSourceText(rulePack.defaults.sampleText, true);
+  };
+
   return (
-    <section className="flex min-h-0 flex-col border-b border-border bg-card lg:border-r lg:border-b-0">
-      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-1.5 sm:px-4">
-        <div className="flex items-center gap-1.5">
+    <section className="flex min-h-0 min-w-0 flex-col border-b border-border bg-card lg:border-r lg:border-b-0">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 sm:px-4">
+        <div className="flex shrink-0 items-center gap-1.5">
           <input
             ref={fileInputRef}
             type="file"
@@ -395,9 +411,9 @@ export function SourcePane() {
             type="button"
             variant="outline"
             size="xs"
-            onClick={() => setSourceText(rulePack.defaults.sampleText, true)}
+            onClick={handleFillDemoClick}
           >
-            <Sparkles className="h-3.5 w-3.5 text-primary" />
+            <FileText className="h-3.5 w-3.5 text-primary" />
             {t.fillDemo}
           </Button>
           <Button
@@ -412,9 +428,19 @@ export function SourcePane() {
           </Button>
         </div>
 
-        <span className="text-[13px] text-muted-foreground tabular-nums">
-          {sourceText.length.toLocaleString()} {t.charsUnit}
-        </span>
+        <div className="flex min-w-0 items-center gap-2">
+          {isDemoContent && (
+            <span
+              className="hidden shrink-0 whitespace-nowrap rounded-full border border-warning-border bg-warning-subtle px-2 py-0.5 text-[13px] leading-none font-medium text-warning sm:inline-block"
+              title={t.demoModeBadge}
+            >
+              {t.demoModeBadge}
+            </span>
+          )}
+          <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">
+            {sourceText.length.toLocaleString()} {t.charsUnit}
+          </span>
+        </div>
       </div>
 
       {/* Non-blocking import warning strip */}
@@ -425,7 +451,7 @@ export function SourcePane() {
             type="button"
             onClick={() => setImportNotice(null)}
             className="shrink-0 cursor-pointer opacity-75 hover:opacity-100"
-            aria-label="Dismiss"
+            aria-label={t.dismissAria}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -450,7 +476,7 @@ export function SourcePane() {
           }
         }}
         className={cn(
-          'min-h-0 flex-1 overflow-auto p-4 transition-colors duration-150',
+          'relative min-h-0 flex-1 overflow-auto p-4 transition-colors duration-150',
           isDragOver && 'bg-accent/30 ring-2 ring-primary/40 ring-inset',
         )}
       >
@@ -485,9 +511,53 @@ export function SourcePane() {
               emitScrollSync({ type: 'ratio', from: 'left', ratio: el.scrollTop / maxScroll });
             }
           }}
-          placeholder={t.textareaPlaceholder}
-          className="h-full w-full resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
+          placeholder={sourceText === '' ? '' : t.textareaPlaceholder}
+          className="h-full w-full resize-none bg-transparent text-sm leading-7 text-foreground outline-none placeholder:text-muted-foreground"
         />
+
+        {sourceText === '' && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+            <div className="max-w-sm rounded-xl border border-dashed border-border bg-card/85 px-6 py-5 text-center shadow-2xs">
+              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-accent text-primary">
+                <Upload className="h-5 w-5" />
+              </div>
+              <p className="text-sm font-semibold text-foreground">{t.emptyDropTitle}</p>
+              <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+                {t.emptyDropSubtitle}
+              </p>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                {(['.docx', '.md', '.txt', '.xlsx', '.csv'] as const).map((ext) => (
+                  <span
+                    key={ext}
+                    className="rounded bg-muted px-2 py-0.5 font-mono text-[13px] text-muted-foreground"
+                  >
+                    {ext}
+                  </span>
+                ))}
+              </div>
+              <div className="pointer-events-auto mt-4 flex items-center justify-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload className="h-3.5 w-3.5 text-muted-foreground" />
+                  {t.emptyDropAction}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={handleFillDemoClick}
+                >
+                  <FileText className="h-3.5 w-3.5 text-primary" />
+                  {t.fillDemo}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Floating selection tooltip/popover anchored beside user's selected text */}
@@ -501,8 +571,10 @@ export function SourcePane() {
       )}
 
       {/* Subtle bottom hint strip */}
-      <div className="border-t border-border bg-muted/40 px-4 py-2 text-[13px] text-muted-foreground">
-        {t.sourceTip}
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/35 px-3 sm:px-4">
+        <span className="min-w-0 truncate text-[13px] text-muted-foreground" title={t.sourceTip}>
+          {t.sourceTip}
+        </span>
       </div>
 
       <ConfirmDialog
@@ -510,7 +582,13 @@ export function SourcePane() {
         variant={fileDialog?.type === 'unsupported' ? 'warning' : 'default'}
         hideCancel={fileDialog?.type === 'unsupported'}
         title={
-          fileDialog?.type === 'unsupported' ? t.unsupportedFileTitle : t.replaceContentTitle
+          fileDialog?.type === 'unsupported'
+            ? t.unsupportedFileTitle
+            : fileDialog?.type === 'replace_with_sheet'
+              ? t.replaceBatchWithSheetTitle
+              : fileDialog?.type === 'replace_with_demo'
+                ? t.replaceDemoTitle
+                : t.replaceContentTitle
         }
         description={
           fileDialog?.type === 'unsupported'
@@ -519,7 +597,11 @@ export function SourcePane() {
               ? formatMessage(t.replaceContentWithDocsDesc, {
                   count: fileDialog.files.length,
                 })
-              : ''
+              : fileDialog?.type === 'replace_with_sheet'
+                ? t.replaceBatchWithSheetDesc
+                : fileDialog?.type === 'replace_with_demo'
+                  ? t.replaceDemoDesc
+                  : ''
         }
         cancelLabel={t.cancel}
         confirmLabel={fileDialog?.type === 'unsupported' ? t.gotIt : t.confirmReplace}
@@ -529,6 +611,13 @@ export function SourcePane() {
             const { files } = fileDialog;
             setFileDialog(null);
             void applyDocxFiles(files);
+          } else if (fileDialog?.type === 'replace_with_sheet') {
+            const { files } = fileDialog;
+            setFileDialog(null);
+            void applySpreadsheetFiles(files);
+          } else if (fileDialog?.type === 'replace_with_demo') {
+            setFileDialog(null);
+            setSourceText(rulePack.defaults.sampleText, true);
           } else {
             setFileDialog(null);
           }

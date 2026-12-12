@@ -1,4 +1,4 @@
-import type { CoreCategory, NerProgressCallback, RawDetection } from '../../types';
+import type { CategoryId, NerProgressCallback, RawDetection } from '../../types';
 
 export interface TokenClassificationSpan {
   entity?: string;
@@ -30,14 +30,14 @@ export class SlidingWindowNerRunner {
 
   async detectWithClassifier(
     text: string,
-    enabledSemantic: { person: boolean; organization: boolean; address: boolean },
+    enabledRules: Record<string, boolean>,
     classifySlice: (slice: string) => Promise<TokenClassificationSpan[]>,
-    mapLabel: (rawLabel: string) => CoreCategory | null,
+    mapLabel: (rawLabel: string) => CategoryId | null,
     postFilter?: (detections: RawDetection[], paragraph: string) => RawDetection[],
     options?: { minScore?: number; windowSize?: number; stride?: number },
   ): Promise<RawDetection[]> {
     if (!text.trim()) return [];
-    if (!enabledSemantic.person && !enabledSemantic.organization && !enabledSemantic.address) {
+    if (!Object.values(enabledRules).some(Boolean)) {
       return [];
     }
 
@@ -73,11 +73,7 @@ export class SlidingWindowNerRunner {
       }
 
       for (const hit of paraHits) {
-        if (
-          (hit.category === 'person' && !enabledSemantic.person) ||
-          (hit.category === 'organization' && !enabledSemantic.organization) ||
-          (hit.category === 'address' && !enabledSemantic.address)
-        ) {
+        if (!enabledRules[hit.category]) {
           continue;
         }
         results.push({
@@ -96,34 +92,101 @@ function escapeRegexLiteral(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const ASCII_ALNUM_RE = /[A-Za-z0-9]/;
+
+function isAsciiWordBoundaryAligned(text: string, start: number, end: number): boolean {
+  if (start < 0 || end > text.length || start >= end) return false;
+  if (ASCII_ALNUM_RE.test(text[start]) && start > 0 && ASCII_ALNUM_RE.test(text[start - 1])) {
+    return false;
+  }
+  if (ASCII_ALNUM_RE.test(text[end - 1]) && end < text.length && ASCII_ALNUM_RE.test(text[end])) {
+    return false;
+  }
+  return true;
+}
+
+function findExactBoundaryMatch(
+  paragraph: string,
+  winStart: number,
+  slice: string,
+  cleaned: string,
+  searchCursor: number,
+): { start: number; end: number } | null {
+  let cursor = searchCursor;
+  while (cursor < slice.length) {
+    const exactIdx = slice.indexOf(cleaned, cursor);
+    if (exactIdx === -1) return null;
+    const end = exactIdx + cleaned.length;
+    if (isAsciiWordBoundaryAligned(paragraph, winStart + exactIdx, winStart + end)) {
+      return { start: exactIdx, end };
+    }
+    cursor = exactIdx + 1;
+  }
+  return null;
+}
+
+function findFuzzyBoundaryMatch(
+  paragraph: string,
+  winStart: number,
+  slice: string,
+  cleaned: string,
+  searchCursor: number,
+): { start: number; end: number } | null {
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return null;
+  const fuzzyRe = new RegExp(parts.map(escapeRegexLiteral).join('\\s*'), 'ig');
+  fuzzyRe.lastIndex = searchCursor;
+  let match: RegExpExecArray | null;
+  while ((match = fuzzyRe.exec(slice)) !== null) {
+    if (match[0].length === 0) {
+      fuzzyRe.lastIndex += 1;
+      continue;
+    }
+    const start = match.index;
+    const end = start + match[0].length;
+    if (isAsciiWordBoundaryAligned(paragraph, winStart + start, winStart + end)) {
+      return { start, end };
+    }
+    fuzzyRe.lastIndex = start + 1;
+  }
+  return null;
+}
+
 function resolveWordOffsets(
+  paragraph: string,
+  winStart: number,
   slice: string,
   rawWord: string,
   searchCursor: number,
 ): { start: number; end: number } | null {
+  // Reject orphan BERT WordPiece continuation subwords (e.g. "##me" inside "Acme").
+  if (rawWord.trimStart().startsWith('##')) return null;
+
   const cleaned = rawWord.replace(/^[▁]|##/g, '').trim();
   if (!cleaned) return null;
 
-  const exactIdx = slice.indexOf(cleaned, searchCursor);
-  if (exactIdx !== -1) {
-    return { start: exactIdx, end: exactIdx + cleaned.length };
+  const hasUppercase = /[A-Z]/.test(cleaned);
+  if (hasUppercase) {
+    return (
+      findExactBoundaryMatch(paragraph, winStart, slice, cleaned, searchCursor) ??
+      findFuzzyBoundaryMatch(paragraph, winStart, slice, cleaned, searchCursor)
+    );
   }
 
-  // Fallback for Chinese / BERT WordPiece models whose tokenizer inserts spaces
-  // between characters/subwords and lowercases ASCII tokens without returning start/end.
-  const parts = cleaned.split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return null;
-  const fuzzyRe = new RegExp(parts.map(escapeRegexLiteral).join('\\s*'), 'i');
-  const match = fuzzyRe.exec(slice.slice(searchCursor));
-  if (!match) return null;
-  const start = searchCursor + match.index;
-  return { start, end: start + match[0].length };
+  // For uncased tokens (e.g. BERT WordPiece lowercasing), prefer the earliest
+  // boundary-aligned match so an earlier capitalized word isn't skipped for a later lowercase email.
+  const exact = findExactBoundaryMatch(paragraph, winStart, slice, cleaned, searchCursor);
+  const fuzzy = findFuzzyBoundaryMatch(paragraph, winStart, slice, cleaned, searchCursor);
+  if (exact && (!fuzzy || exact.start <= fuzzy.start)) {
+    return exact;
+  }
+  return fuzzy;
 }
 
 async function inferParagraphSlices(
   paragraph: string,
   classifySlice: (slice: string) => Promise<TokenClassificationSpan[]>,
-  mapLabel: (rawLabel: string) => CoreCategory | null,
+  mapLabel: (rawLabel: string) => CategoryId | null,
   minScore: number,
   windowSize: number,
   stride: number,
@@ -136,7 +199,7 @@ async function inferParagraphSlices(
     const rawOutput = await classifySlice(slice);
 
     let searchCursor = 0;
-    const sliceSpans: Array<{ start: number; end: number; category: CoreCategory }> = [];
+    const sliceSpans: Array<{ start: number; end: number; category: CategoryId }> = [];
 
     for (const item of rawOutput) {
       if (item.score < minScore) continue;
@@ -148,10 +211,12 @@ async function inferParagraphSlices(
       let end = item.end;
 
       if (start === undefined || end === undefined) {
-        const resolved = resolveWordOffsets(slice, item.word, searchCursor);
+        const resolved = resolveWordOffsets(paragraph, winStart, slice, item.word, searchCursor);
         if (!resolved) continue;
         start = resolved.start;
         end = resolved.end;
+      } else if (!isAsciiWordBoundaryAligned(paragraph, winStart + start, winStart + end)) {
+        continue;
       }
 
       searchCursor = Math.max(searchCursor, end);
@@ -173,9 +238,11 @@ async function inferParagraphSlices(
       if (original.length < 2) continue;
       const trimLeft = slice.slice(sp.start, sp.end).indexOf(original);
       const absStart = winStart + sp.start + Math.max(0, trimLeft);
+      const absEnd = absStart + original.length;
+      if (!isAsciiWordBoundaryAligned(paragraph, absStart, absEnd)) continue;
       detections.push({
         start: absStart,
-        end: absStart + original.length,
+        end: absEnd,
         original,
         category: sp.category,
         source: 'ner',

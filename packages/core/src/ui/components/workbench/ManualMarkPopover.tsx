@@ -92,7 +92,7 @@ export function ManualMarkPopover({
         <div className="flex min-w-0 items-center gap-1.5">
           <Tag className="h-3.5 w-3.5 shrink-0 text-primary" />
           <span className="truncate font-medium text-foreground" title={text}>
-            “{text}”
+            "{text}"
           </span>
         </div>
         <Button
@@ -101,7 +101,7 @@ export function ManualMarkPopover({
           size="icon-sm"
           onClick={onClose}
           className="h-6 w-6 shrink-0"
-          aria-label="Close"
+          aria-label={t.closeAria}
         >
           <X className="h-3.5 w-3.5" />
         </Button>

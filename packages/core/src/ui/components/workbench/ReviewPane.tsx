@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Download, Check, Pencil, ArrowRight, ShieldOff, X, Loader2 } from 'lucide-react';
+import {
+  Copy,
+  Download,
+  Check,
+  Pencil,
+  ArrowRight,
+  ShieldOff,
+  X,
+  Loader2,
+  FileSearch,
+} from 'lucide-react';
 import { selectActiveDocx, useAppStore } from '../../store/useAppStore';
 import { useMappingStore } from '../../store/useMappingStore';
 import { useRulesStore } from '../../store/useRulesStore';
@@ -413,7 +423,16 @@ export function ReviewPane() {
 
   const renderAnnotated = () => {
     if (!activeSourceText) {
-      return <p className="text-sm text-muted-foreground">{t.reviewEmptyHint}</p>;
+      return (
+        <div className="flex h-full min-h-[220px] items-center justify-center p-6">
+          <div className="max-w-sm rounded-xl border border-dashed border-border bg-card/60 px-6 py-5 text-center">
+            <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-accent text-primary">
+              <FileSearch className="h-5 w-5" />
+            </div>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">{t.reviewEmptyHint}</p>
+          </div>
+        </div>
+      );
     }
 
     const nodes: React.ReactNode[] = [];
@@ -471,7 +490,7 @@ export function ReviewPane() {
         </span>,
       );
     }
-    return <div className="whitespace-pre-wrap text-sm leading-8 text-foreground">{nodes}</div>;
+    return <div className="whitespace-pre-wrap text-sm leading-7 text-foreground">{nodes}</div>;
   };
 
   const renderEntityList = () => {
@@ -562,18 +581,7 @@ export function ReviewPane() {
                         </span>
                         <span
                           className={cn(
-                            'shrink-0 font-mono font-medium',
-                            allEnabled || partial
-                              ? catColor.text
-                              : 'text-muted-foreground line-through',
-                          )}
-                        >
-                          {term.placeholder}
-                        </span>
-                        <span className="text-muted-foreground">→</span>
-                        <span
-                          className={cn(
-                            'truncate',
+                            'truncate font-medium',
                             allEnabled || partial
                               ? 'text-foreground'
                               : 'text-muted-foreground line-through',
@@ -581,6 +589,17 @@ export function ReviewPane() {
                           title={term.original}
                         >
                           {term.original}
+                        </span>
+                        <span className="shrink-0 text-muted-foreground/70">→</span>
+                        <span
+                          className={cn(
+                            'shrink-0 font-mono text-xs font-normal',
+                            allEnabled || partial
+                              ? catColor.placeholder
+                              : 'text-muted-foreground line-through',
+                          )}
+                        >
+                          {term.placeholder}
                         </span>
                       </div>
 
@@ -614,9 +633,9 @@ export function ReviewPane() {
   };
 
   return (
-    <section className="relative flex min-h-0 flex-col bg-background">
+    <section className="relative flex min-h-0 min-w-0 flex-col bg-background">
       {/* Top toolbar */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 sm:px-4">
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5 sm:px-4 lg:h-11 lg:flex-nowrap lg:py-0">
         <Tabs
           value={viewMode}
           onValueChange={(value) => setViewMode(value as 'review' | 'entities' | 'preview')}
@@ -634,24 +653,60 @@ export function ReviewPane() {
           </TabsList>
         </Tabs>
 
-        <div className="flex items-center gap-3 text-[13px] text-muted-foreground tabular-nums">
-          {inputMode === 'docx_batch' && activeDocx && (
-            <span className="hidden truncate max-w-[240px] text-foreground/80 sm:inline" title={activeDocx.name}>
-              {activeDocx.name}
-            </span>
+        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <Button
+            type="button"
+            variant={inputMode === 'text' ? 'default' : 'outline'}
+            size="xs"
+            disabled={!activeSourceText}
+            onClick={() => void handleCopy()}
+          >
+            {copiedFlag ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedFlag ? t.copied : t.copyRedacted}
+          </Button>
+
+          {inputMode === 'docx_batch' && (
+            <>
+              {docxBatch.length > 1 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={isExporting || !activeDocx || !isDocumentBatchItemReady(activeDocx)}
+                  onClick={() => void handleExportDocx('current')}
+                >
+                  {t.exportCurrentDoc}
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="xs"
+                className="tabular-nums"
+                disabled={isExporting || readyDocxCount === 0}
+                onClick={() => void handleExportDocx('all')}
+              >
+                {isExporting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                {docxBatch.length > 1
+                  ? formatMessage(t.exportAllDocsZip, { count: readyDocxCount })
+                  : t.exportRedacted}
+              </Button>
+            </>
           )}
-          <span>{formatMessage(t.maskedSummary, { masked: activeCount, total: spans.length })}</span>
         </div>
       </div>
 
       {/* Category aggregate filter bar (hidden in read-only layout preview) */}
       {spans.length > 0 && viewMode !== 'preview' && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card/70 px-3 py-2 text-[13px] sm:px-4">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-card/70 px-3 py-2 text-[13px] sm:px-4">
           <button
             type="button"
             onClick={() => setSelectedCategory('all')}
             className={cn(
-              'cursor-pointer rounded-full px-2.5 py-0.5 font-medium tabular-nums transition-colors duration-150',
+              'shrink-0 whitespace-nowrap cursor-pointer rounded-full px-2.5 py-0.5 font-medium tabular-nums transition-colors duration-150',
               selectedCategory === 'all'
                 ? 'bg-primary text-primary-foreground'
                 : 'bg-muted text-foreground hover:bg-muted/80',
@@ -669,7 +724,7 @@ export function ReviewPane() {
                 type="button"
                 onClick={() => setSelectedCategory(isActive ? 'all' : cat)}
                 className={cn(
-                  'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-0.5 font-medium tabular-nums transition-colors duration-150',
+                  'inline-flex shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-0.5 font-medium tabular-nums transition-colors duration-150',
                   isActive ? catColor.filterActive : catColor.filterInactive,
                 )}
               >
@@ -688,7 +743,7 @@ export function ReviewPane() {
           })}
 
           {selectedCategory !== 'all' && (
-            <div className="ml-auto flex items-center gap-1.5">
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-1">
               <Button
                 type="button"
                 variant="outline"
@@ -731,7 +786,11 @@ export function ReviewPane() {
         )}
       >
         {viewMode === 'review' ? (
-          <div ref={reviewContentRef} onMouseUp={handleReviewMouseUp}>
+          <div
+            ref={reviewContentRef}
+            onMouseUp={handleReviewMouseUp}
+            className={!activeSourceText ? 'h-full' : undefined}
+          >
             {inputMode === 'docx_batch' && activeDocx ? (
               activeDocKind === 'docx' ? (
                 <DocxReviewViewer
@@ -800,7 +859,7 @@ export function ReviewPane() {
               size="icon-sm"
               onClick={() => setEditingSpan(null)}
               className="h-6 w-6 shrink-0"
-              aria-label="Close"
+              aria-label={t.closeAria}
             >
               <X className="h-3.5 w-3.5" />
             </Button>
@@ -874,7 +933,7 @@ export function ReviewPane() {
 
       {/* Action success / non-blocking feedback toast */}
       {toast && (
-        <div className="absolute right-4 bottom-16 z-20 flex items-center gap-3 rounded-lg bg-foreground px-3.5 py-2.5 text-[13px] text-background shadow-lg">
+        <div className="absolute right-4 bottom-11 z-20 flex items-center gap-3 rounded-lg bg-foreground px-3.5 py-2.5 text-[13px] text-background shadow-lg">
           <span>{toast.message}</span>
           {toast.showRestoreLink && (
             <button
@@ -889,63 +948,39 @@ export function ReviewPane() {
         </div>
       )}
 
-      {/* Footer actions */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-3 py-2.5 sm:px-4">
+      {/* Slim status footer */}
+      <div className="flex h-8 shrink-0 items-center justify-between gap-3 border-t border-border bg-muted/35 px-3 text-[13px] text-muted-foreground sm:px-4">
         {inputMode === 'docx_batch' ? (
-          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-foreground select-none">
+          <label className="flex min-w-0 cursor-pointer items-center gap-2 text-[13px] text-foreground select-none">
             <Checkbox
               checked={includeExportGlossary}
               onCheckedChange={(checked) => setIncludeExportGlossary(checked === true)}
             />
-            <span>{t.includeExportGlossaryBundle}</span>
+            <span className="truncate" title={t.includeExportGlossaryBundle}>
+              {t.includeExportGlossaryBundle}
+            </span>
           </label>
         ) : (
-          <span className="text-[13px] text-muted-foreground">{t.footerNotice}</span>
+          <span className="min-w-0 truncate" title={t.footerNotice}>
+            {t.footerNotice}
+          </span>
         )}
 
-        <div className="flex shrink-0 items-center gap-2">
-          <Button
-            type="button"
-            variant={inputMode === 'text' ? 'default' : 'outline'}
-            size="sm"
-            disabled={!activeSourceText}
-            onClick={() => void handleCopy()}
-          >
-            {copiedFlag ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            {t.copyRedacted}
-          </Button>
-
-          {inputMode === 'docx_batch' && (
+        <div className="flex shrink-0 items-center gap-2 tabular-nums">
+          {inputMode === 'docx_batch' && activeDocx && (
             <>
-              {docxBatch.length > 1 && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isExporting || !activeDocx || !isDocumentBatchItemReady(activeDocx)}
-                  onClick={() => void handleExportDocx('current')}
-                >
-                  {t.exportCurrentDoc}
-                </Button>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                className="tabular-nums"
-                disabled={isExporting || readyDocxCount === 0}
-                onClick={() => void handleExportDocx('all')}
+              <span
+                className="hidden max-w-[220px] truncate text-foreground/80 sm:inline"
+                title={activeDocx.name}
               >
-                {isExporting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Download className="h-3.5 w-3.5" />
-                )}
-                {docxBatch.length > 1
-                  ? formatMessage(t.exportAllDocsZip, { count: readyDocxCount })
-                  : t.exportRedacted}
-              </Button>
+                {activeDocx.name}
+              </span>
+              <span className="hidden text-border sm:inline" aria-hidden="true">
+                ·
+              </span>
             </>
           )}
+          <span>{formatMessage(t.maskedSummary, { masked: activeCount, total: spans.length })}</span>
         </div>
       </div>
     </section>

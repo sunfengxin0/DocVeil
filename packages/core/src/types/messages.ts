@@ -14,6 +14,10 @@ export interface EditionMessages {
   retry: string;
 
   // Navigation & global header
+  primaryNavAria: string;
+  closeAria: string;
+  dismissAria: string;
+  removeAria: string;
   navWorkbench: string;
   navWorkbenchMobile: string;
   navRestore: string;
@@ -38,6 +42,7 @@ export interface EditionMessages {
   modelLoading: string;
   modelRulesActiveHint: string;
   modelFallback: string;
+  modelInitFailedFallback: string;
 
   // Mapping drawer
   mappingDrawerDesc: string;
@@ -48,6 +53,9 @@ export interface EditionMessages {
   mappingClearConfirmDesc: string; // {count}
   mappingConfirmClear: string;
   mappingExportFilenamePrefix: string; // e.g. 'yinmo-mapping' | 'docveil-mapping'
+  mappingImportSuccess: string; // {count}
+  mappingImportInvalid: string;
+  mappingImportNoEntries: string;
   exportJson: string;
   importJson: string;
   newTask: string;
@@ -62,13 +70,25 @@ export interface EditionMessages {
   whitelistTitle: string;
   customTermsTitle: string;
   customCategoryLabel: string;
+  rulesSearchPlaceholder: string;
+  rulesOnlyEnabled: string;
+  rulesEnabledSummary: string; // {enabled} {total}
+  rulesPresetLabel: string;
+  rulesResetConfirmTitle: string;
+  rulesResetConfirmDesc: string;
+  rulesResetConfirmAction: string;
+  rulesTermCount: string; // {count}
 
   // Source pane & Workbench
   importFile: string;
   fillDemo: string;
+  demoModeBadge: string;
   clear: string;
   charsUnit: string;
   textareaPlaceholder: string;
+  emptyDropTitle: string;
+  emptyDropSubtitle: string;
+  emptyDropAction: string;
   sourceBottomHint: string;
   warnLegacyDoc: string; // {files}
   warnLegacySheet: string; // {files}
@@ -139,6 +159,8 @@ export interface EditionMessages {
   // Docx batch sidebar & viewers
   docxBatchFilesTitle: string; // {count}
   docxBatchSidebarTitle: string;
+  docxSidebarCollapseAria: string;
+  docxSidebarExpandAria: string;
   docxAddMore: string;
   docxAddShort: string;
   docxClearButtonTitle: string;
@@ -216,10 +238,12 @@ export interface EditionMessages {
   // Restore page & previews
   restorePlaceholder: string;
   copyRestored: string;
+  restoreCopiedToast: string;
   exportRestored: string;
   exportCurrentDocx: string;
-  exportAllDocxZip: string;
+  exportAllDocxZip: string; // {count}
   importRestoreFiles: string;
+  restoreImportButton: string;
   importGlossary: string;
   importedGlossaryBadge: string;
   clearImportedGlossary: string;
@@ -232,6 +256,7 @@ export interface EditionMessages {
   restoreCommentNotice: string; // {count}
   restoreReadonlyHint: string;
   restoreUnmatchedLabel: string;
+  restorePlaceholderCountHeader: string; // {matched} {total}
   restoreInlineInputPlaceholder: string;
   restoreSourceOverride: string;
   restoreSourceGlossary: string;
@@ -292,6 +317,12 @@ export interface EditionMessages {
 
   // Additional spreadsheet workbench
   sheetBack: string;
+  sheetBackConfirmTitle: string;
+  sheetBackConfirmDesc: string;
+  sheetBackConfirmAction: string;
+  sheetTogglePoliciesShow: string;
+  sheetTogglePoliciesHide: string;
+  sheetPoliciesCount: string; // {active} {total}
   sheetAdd: string;
   sheetHeaderOverrideHint: string;
   sheetStaticValuesFormulaHint: string; // {total} {affectedPart}
@@ -334,4 +365,5 @@ export interface EditionMessages {
   sheetRestoreExportFailedFallback: string;
   sheetRestoreCategoryStats: string; // {count} {occ}
   sheetRestoreColUnmatchedBadge: string; // {count}
+  sheetRestoreTruncatedHint: string; // {shown} {total}
 }

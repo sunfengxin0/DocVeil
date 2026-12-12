@@ -20,11 +20,11 @@ import { useAppStore } from './store/useAppStore';
 import { useMessages } from './edition/context';
 import type { PrivacyVerifyStep } from '../types';
 
-const STEP_STYLE: Record<PrivacyVerifyStep['id'], { icon: typeof WifiOff; iconClass: string }> = {
-  offline: { icon: WifiOff, iconClass: 'text-success' },
-  network: { icon: Network, iconClass: 'text-primary' },
-  csp: { icon: Lock, iconClass: 'text-warning' },
-  storage: { icon: HardDrive, iconClass: 'text-muted-foreground' },
+const STEP_STYLE: Record<PrivacyVerifyStep['id'], { icon: typeof WifiOff }> = {
+  offline: { icon: WifiOff },
+  network: { icon: Network },
+  csp: { icon: Lock },
+  storage: { icon: HardDrive },
 };
 
 export function App() {
@@ -59,10 +59,12 @@ export function App() {
 
             <div className="divide-y divide-border rounded-lg border border-border bg-background/60">
               {t.privacySteps.map((step) => {
-                const { icon: Icon, iconClass } = STEP_STYLE[step.id];
+                const { icon: Icon } = STEP_STYLE[step.id];
                 return (
                   <div key={step.id} className="flex gap-3 p-3">
-                    <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`} />
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent text-primary">
+                      <Icon className="h-4 w-4" />
+                    </span>
                     <div className="space-y-0.5">
                       <div className="text-[13px] font-semibold text-foreground">{step.title}</div>
                       <p className="text-[13px] leading-relaxed text-muted-foreground">

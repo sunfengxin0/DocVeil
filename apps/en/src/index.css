@@ -1,3 +1,4 @@
 @import "@docveil/core/styles.css";
 @source "../../../packages/core/src/ui";
+@source "../../../packages/core/src/engine/categoryColors.ts";
 @source "./";

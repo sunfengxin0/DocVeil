@@ -10,7 +10,27 @@ export {
   filterEnglishNerDetections,
   mapEnglishNerLabel,
 } from './ner';
-export { isValidIban, isValidUsSsn } from './validators';
+export {
+  isValidAuAbn,
+  isValidAuAcn,
+  isValidAuTfn,
+  isValidCaSin,
+  isValidDeTaxId,
+  isValidEsNifNie,
+  isValidEuVat,
+  isValidIban,
+  isValidItFiscalCode,
+  isValidNanpPhone,
+  isValidPlPesel,
+  isValidSgNricFin,
+  isValidUkNhs,
+  isValidUkNino,
+  isValidUsAbaRouting,
+  isValidUsDea,
+  isValidUsEin,
+  isValidUsNpi,
+  isValidUsSsn,
+} from './validators';
 
 export const enEditionConfig: EditionConfig = {
   editionId: 'docveil',

@@ -12,9 +12,18 @@ export async function loadLocalNerModel(): Promise<void> {
 
   const { setModelStatus, bumpNerRevision } = useAppStore.getState();
   const edition = getActiveEdition();
-  const envUrl = (import.meta as unknown as { env?: { VITE_MODEL_BASE_URL?: string } }).env
-    ?.VITE_MODEL_BASE_URL?.trim();
-  const baseUrl = envUrl || edition.rulePack.defaultModelBaseUrl;
+  const metaEnv = (
+    import.meta as unknown as {
+      env?: { VITE_MODEL_BASE_URL?: string; BASE_URL?: string };
+    }
+  ).env;
+  const envUrl = metaEnv?.VITE_MODEL_BASE_URL?.trim();
+  const rawBaseUrl = envUrl || edition.rulePack.defaultModelBaseUrl;
+  const appBase = metaEnv?.BASE_URL || '/';
+  const baseUrl =
+    !envUrl && rawBaseUrl.startsWith('/') && appBase !== '/'
+      ? `${appBase.replace(/\/+$/, '')}${rawBaseUrl}`
+      : rawBaseUrl;
 
   setModelStatus({ state: 'downloading', progress: 0, loadedMB: 0, totalMB: 0 });
   activeLoadPromise = (async () => {
@@ -30,12 +39,12 @@ export async function loadLocalNerModel(): Promise<void> {
         setModelStatus({ state: 'ready' });
         bumpNerRevision();
       } else {
-        setModelStatus({ state: 'error', message: 'NER model initialization returned false' });
+        setModelStatus({ state: 'error', message: '' });
       }
     } catch (err) {
       setModelStatus({
         state: 'error',
-        message: err instanceof Error ? err.message : 'Failed to load model',
+        message: err instanceof Error ? err.message : '',
       });
     }
   })().finally(() => {
@@ -103,9 +112,9 @@ export function ModelBanner() {
       ) : (
         <div className="relative z-10 flex flex-wrap items-center justify-center gap-3 text-center">
           <span>{t.modelFallback}</span>
-          {modelStatus.message && (
-            <span className="font-mono text-[13px] text-warning/80">({modelStatus.message})</span>
-          )}
+          <span className="font-mono text-[13px] text-warning/80">
+            ({modelStatus.message || t.modelInitFailedFallback})
+          </span>
           <Button
             type="button"
             variant="outline"

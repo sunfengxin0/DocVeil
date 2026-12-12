@@ -299,15 +299,24 @@ export function RestorePage() {
   } = useRestoreStore();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const glossaryInputRef = useRef<HTMLInputElement>(null);
   const appendDocxInputRef = useRef<HTMLInputElement>(null);
   const previewScrollRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [copied, setCopied] = useState(false);
+  const [copyToast, setCopyToast] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [pendingReplaceFiles, setPendingReplaceFiles] = useState<File[] | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   // Debounced in-memory restored .docx buffer for right-hand Shadow DOM preview
   const [previewBuffer, setPreviewBuffer] = useState<ArrayBuffer | null>(null);
@@ -495,6 +504,31 @@ export function RestorePage() {
     t.restorePreviewFailedFallback,
   ]);
 
+  const copyTextSafely = async (text: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+    } catch {
+      // Fall back to execCommand when Clipboard API is temporarily blocked
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    try {
+      textarea.select();
+      document.execCommand('copy');
+    } catch {
+      // Ignore fallback failure so copy feedback still resolves cleanly
+    } finally {
+      document.body.removeChild(textarea);
+    }
+  };
+
   const showNotice = (msg: string) => {
     setImportNotice(msg);
     setTimeout(() => {
@@ -603,57 +637,47 @@ export function RestorePage() {
             e.target.value = '';
           }}
         />
-        <input
-          ref={glossaryInputRef}
-          type="file"
-          accept=".json"
-          className="hidden"
-          onChange={(e) => {
-            if (e.target.files?.length) void handleIncomingFiles(e.target.files);
-            e.target.value = '';
-          }}
-        />
 
-        <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5 text-[13px] sm:px-4">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 text-[13px] sm:px-4">
+          <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
             <Button
               type="button"
               variant="outline"
               size="xs"
+              className="shrink-0 whitespace-nowrap"
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload className="h-3.5 w-3.5 text-muted-foreground" />
-              {t.importRestoreFiles}
+              {t.restoreImportButton}
             </Button>
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               size="xs"
-              onClick={() => glossaryInputRef.current?.click()}
+              className="shrink-0 whitespace-nowrap"
+              onClick={returnToTextMode}
             >
-              <BookOpen className="h-3.5 w-3.5 text-primary" />
-              {t.importGlossary}
-            </Button>
-            <Button type="button" variant="ghost" size="xs" onClick={returnToTextMode}>
               <ArrowLeft className="h-3.5 w-3.5" />
               {t.backToTextRestore}
             </Button>
           </div>
-          <div className="flex items-center gap-3">
-            <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-foreground select-none">
+          <div className="flex shrink-0 items-center gap-3 whitespace-nowrap">
+            <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[13px] text-foreground select-none">
               <Switch
                 checked={highlightRestored}
                 onCheckedChange={(checked) => setHighlightRestored(checked)}
               />
               <span>{t.highlightRestored}</span>
             </label>
-            <label className="flex cursor-pointer items-center gap-2 text-foreground select-none">
-              <Switch
-                checked={fullwidthCompat}
-                onCheckedChange={(checked) => setFullwidthCompat(checked)}
-              />
-              <span>{t.fullwidthCompat}</span>
-            </label>
+            {rulePack.allowFullwidthBrackets && (
+              <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap text-foreground select-none">
+                <Switch
+                  checked={fullwidthCompat}
+                  onCheckedChange={(checked) => setFullwidthCompat(checked)}
+                />
+                <span>{t.fullwidthCompat}</span>
+              </label>
+            )}
           </div>
         </div>
 
@@ -684,8 +708,15 @@ export function RestorePage() {
 
         {importNotice && (
           <div className="flex items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-4 py-1.5 text-[13px] text-warning">
-            <span className="truncate">{importNotice}</span>
-            <button type="button" onClick={() => setImportNotice(null)}>
+            <span className="truncate" title={importNotice}>
+              {importNotice}
+            </span>
+            <button
+              type="button"
+              onClick={() => setImportNotice(null)}
+              className="shrink-0 cursor-pointer opacity-75 hover:opacity-100"
+              aria-label={t.dismissAria}
+            >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -697,8 +728,10 @@ export function RestorePage() {
           onNotice={showNotice}
         />
 
-        <div className="border-t border-border bg-muted/40 px-4 py-1.5 text-[13px] text-muted-foreground">
-          {t.restoreReadonlyHint}
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/35 px-3 sm:px-4">
+          <span className="truncate text-[13px] text-muted-foreground" title={t.restoreReadonlyHint}>
+            {t.restoreReadonlyHint}
+          </span>
         </div>
       </div>
     );
@@ -706,7 +739,7 @@ export function RestorePage() {
 
   return (
     <div
-      className="grid h-full grid-cols-1 lg:grid-cols-2"
+      className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-2 lg:grid-rows-1"
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -738,16 +771,6 @@ export function RestorePage() {
         }}
       />
       <input
-        ref={glossaryInputRef}
-        type="file"
-        accept=".json"
-        className="hidden"
-        onChange={(e) => {
-          if (e.target.files?.length) void handleIncomingFiles(e.target.files);
-          e.target.value = '';
-        }}
-      />
-      <input
         ref={appendDocxInputRef}
         type="file"
         multiple
@@ -762,31 +785,22 @@ export function RestorePage() {
       {/* LEFT PANE */}
       <section
         className={cn(
-          'flex min-h-0 flex-col border-b border-border bg-card lg:border-r lg:border-b-0',
+          'flex min-h-0 min-w-0 flex-col border-b border-border bg-card lg:border-r lg:border-b-0',
           isDragOver && 'ring-2 ring-primary/40 ring-inset',
         )}
       >
         {/* Top toolbar */}
-        <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-1.5 text-[13px] sm:px-4">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 text-[13px] sm:px-4">
+          <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
             <Button
               type="button"
               variant="outline"
               size="xs"
+              className="shrink-0 whitespace-nowrap"
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload className="h-3.5 w-3.5 text-muted-foreground" />
-              {t.importRestoreFiles}
-            </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => glossaryInputRef.current?.click()}
-            >
-              <BookOpen className="h-3.5 w-3.5 text-primary" />
-              {t.importGlossary}
+              {t.restoreImportButton}
             </Button>
 
             {mode === 'docx_batch' ? (
@@ -794,6 +808,7 @@ export function RestorePage() {
                 type="button"
                 variant="ghost"
                 size="xs"
+                className="shrink-0 whitespace-nowrap"
                 onClick={returnToTextMode}
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
@@ -804,6 +819,7 @@ export function RestorePage() {
                 type="button"
                 variant="ghost"
                 size="xs"
+                className="shrink-0 whitespace-nowrap"
                 disabled={!inputText}
                 onClick={() => setInputText('')}
               >
@@ -813,13 +829,15 @@ export function RestorePage() {
             )}
           </div>
 
-          <label className="flex cursor-pointer items-center gap-2 text-foreground select-none">
-            <Switch
-              checked={fullwidthCompat}
-              onCheckedChange={(checked) => setFullwidthCompat(checked)}
-            />
-            <span>{t.fullwidthCompat}</span>
-          </label>
+          {rulePack.allowFullwidthBrackets && (
+            <label className="flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-foreground select-none">
+              <Switch
+                checked={fullwidthCompat}
+                onCheckedChange={(checked) => setFullwidthCompat(checked)}
+              />
+              <span>{t.fullwidthCompat}</span>
+            </label>
+          )}
         </div>
 
         {/* Imported Glossary session banner */}
@@ -885,7 +903,7 @@ export function RestorePage() {
                   ) : (
                     <FileText className="h-3.5 w-3.5 shrink-0 text-primary/80" />
                   )}
-                  <span className="shrink-0 rounded bg-muted px-1 py-0 font-mono text-[11px] font-medium uppercase text-muted-foreground">
+                  <span className="shrink-0 rounded bg-muted px-1 py-0 font-mono text-[13px] font-medium uppercase text-muted-foreground">
                     {docKind}
                   </span>
                   <span className="truncate" title={doc.name}>
@@ -944,7 +962,7 @@ export function RestorePage() {
               type="button"
               onClick={() => setImportNotice(null)}
               className="shrink-0 cursor-pointer opacity-75 hover:opacity-100"
-              aria-label="Dismiss"
+              aria-label={t.dismissAria}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -963,26 +981,38 @@ export function RestorePage() {
               />
             </div>
 
-            <div className="max-h-64 overflow-y-auto bg-muted/40">
-              {textGrouped.length === 0 ? (
-                <p className="px-4 py-3 text-[13px] text-muted-foreground">
-                  {t.restoreTextNoPlaceholders}
-                </p>
-              ) : (
-                <ul className="divide-y divide-border">
-                  {textGrouped.map((item) => (
-                    <PlaceholderRow
-                      key={item.placeholder}
-                      item={item}
-                      disabled={Boolean(disabledPlaceholders[item.placeholder])}
-                      isOverridden={item.placeholder in inlineOverrides}
-                      onToggleDisabled={togglePlaceholderDisabled}
-                      onSetOverride={setInlineOverride}
-                      onClearOverride={clearInlineOverride}
-                    />
-                  ))}
-                </ul>
+            <div className="flex max-h-72 min-h-0 flex-col bg-card">
+              {textGrouped.length > 0 && (
+                <div className="flex shrink-0 items-center justify-between border-b border-border bg-muted/30 px-4 py-1.5 text-[13px] text-muted-foreground">
+                  <span>
+                    {formatMessage(t.restorePlaceholderCountHeader, {
+                      matched: textGrouped.filter((g) => g.matched).length,
+                      total: textGrouped.length,
+                    })}
+                  </span>
+                </div>
               )}
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {textGrouped.length === 0 ? (
+                  <p className="px-4 py-3 text-[13px] text-muted-foreground">
+                    {t.restoreTextNoPlaceholders}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {textGrouped.map((item) => (
+                      <PlaceholderRow
+                        key={item.placeholder}
+                        item={item}
+                        disabled={Boolean(disabledPlaceholders[item.placeholder])}
+                        isOverridden={item.placeholder in inlineOverrides}
+                        onToggleDisabled={togglePlaceholderDisabled}
+                        onSetOverride={setInlineOverride}
+                        onClearOverride={clearInlineOverride}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
           </>
         ) : (
@@ -1036,38 +1066,99 @@ export function RestorePage() {
         )}
 
         {/* Read-only session footer hint */}
-        <div className="border-t border-border bg-muted/40 px-4 py-2 text-[13px] text-muted-foreground">
-          {t.restoreReadonlyHint}
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/35 px-3 sm:px-4">
+          <span className="truncate text-[13px] text-muted-foreground" title={t.restoreReadonlyHint}>
+            {t.restoreReadonlyHint}
+          </span>
         </div>
       </section>
 
       {/* RIGHT PANE */}
-      <section className="flex min-h-0 flex-col bg-background">
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-4 text-[13px] text-muted-foreground">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="font-medium text-foreground">{t.restorePreviewTitle}</span>
+      <section className="relative flex min-h-0 min-w-0 flex-col bg-background">
+        <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5 text-[13px] text-muted-foreground sm:px-4 lg:h-11 lg:flex-nowrap lg:py-0">
+          <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+            <span className="truncate font-medium text-foreground">{t.restorePreviewTitle}</span>
             {mode === 'docx_batch' && isPreviewUpdating && (
-              <span className="inline-flex items-center gap-1 text-[13px] text-primary">
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[13px] text-primary">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 {t.restoreUpdatingPreview}
               </span>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-3">
-            <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-foreground select-none">
+          <div className="flex shrink-0 items-center gap-2.5 whitespace-nowrap">
+            <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[13px] text-foreground select-none">
               <Switch
                 checked={highlightRestored}
                 onCheckedChange={(checked) => setHighlightRestored(checked)}
               />
               <span>{t.highlightRestored}</span>
             </label>
-            <span className="tabular-nums">
-              {mode === 'text'
-                ? `${textMatches.filter((m) => m.matched).length} / ${textMatches.length}`
-                : activeDocAnalysis
-                  ? `${activeDocAnalysis.matchedOccurrenceCount} / ${activeDocAnalysis.matches.length}`
-                  : '0 / 0'}
-            </span>
+
+            {mode === 'text' ? (
+              <Button
+                type="button"
+                size="xs"
+                disabled={!restoredText}
+                onClick={async () => {
+                  await copyTextSafely(restoredText);
+                  setCopied(true);
+                  if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+                  copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
+
+                  setCopyToast(t.restoreCopiedToast);
+                  if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+                  toastTimerRef.current = setTimeout(() => setCopyToast(null), 4000);
+                }}
+              >
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? t.copied : t.copyRestored}
+              </Button>
+            ) : readyDocs.length <= 1 ? (
+              <Button
+                type="button"
+                size="xs"
+                disabled={readyDocs.length === 0 || isExporting}
+                onClick={() => void handleExportDocs(readyDocs)}
+              >
+                {isExporting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                {t.exportRestored}
+              </Button>
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={!activeDocx || activeDocx.status !== 'ready' || isExporting}
+                  onClick={() => {
+                    if (activeDocx && activeDocx.status === 'ready') {
+                      void handleExportDocs([activeDocx]);
+                    }
+                  }}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t.exportCurrentDocx}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  className="tabular-nums"
+                  disabled={readyDocs.length === 0 || isExporting}
+                  onClick={() => void handleExportDocs(readyDocs)}
+                >
+                  {isExporting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Archive className="h-3.5 w-3.5" />
+                  )}
+                  {formatMessage(t.exportAllDocxZip, { count: readyDocs.length })}
+                </Button>
+              </>
+            )}
           </div>
         </div>
 
@@ -1088,7 +1179,7 @@ export function RestorePage() {
                           key={seg.key}
                           className={cn(
                             'rounded-xs px-0.5 transition-colors',
-                            getCategoryColor(seg.category, rulePack).tint,
+                            getCategoryColor(seg.category, rulePack).restoreHighlight,
                           )}
                         >
                           {seg.text}
@@ -1134,66 +1225,26 @@ export function RestorePage() {
           ) : null}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-border bg-card px-4 py-2.5">
-          {mode === 'text' ? (
-            <Button
-              type="button"
-              size="sm"
-              disabled={!restoredText}
-              onClick={async () => {
-                await navigator.clipboard.writeText(restoredText);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1800);
-              }}
-            >
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              {t.copyRestored}
-            </Button>
-          ) : readyDocs.length <= 1 ? (
-            <Button
-              type="button"
-              size="sm"
-              disabled={readyDocs.length === 0 || isExporting}
-              onClick={() => void handleExportDocs(readyDocs)}
-            >
-              {isExporting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              {t.exportRestored}
-            </Button>
-          ) : (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!activeDocx || activeDocx.status !== 'ready' || isExporting}
-                onClick={() => {
-                  if (activeDocx && activeDocx.status === 'ready') {
-                    void handleExportDocs([activeDocx]);
-                  }
-                }}
-              >
-                <Download className="h-3.5 w-3.5" />
-                {t.exportCurrentDocx}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={readyDocs.length === 0 || isExporting}
-                onClick={() => void handleExportDocs(readyDocs)}
-              >
-                {isExporting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Archive className="h-3.5 w-3.5" />
-                )}
-                {t.exportAllDocxZip} ({readyDocs.length})
-              </Button>
-            </>
+        {copyToast && (
+          <div className="absolute right-4 bottom-11 z-20 flex items-center gap-2 rounded-lg bg-foreground px-3.5 py-2 text-[13px] text-background shadow-lg">
+            <Check className="h-3.5 w-3.5 shrink-0" />
+            <span>{copyToast}</span>
+          </div>
+        )}
+
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/35 px-3 text-[13px] text-muted-foreground sm:px-4">
+          {mode === 'docx_batch' && activeDocx && (
+            <span className="min-w-0 truncate text-foreground/80" title={activeDocx.name}>
+              {activeDocx.name}
+            </span>
           )}
+          <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
+            {mode === 'text'
+              ? `${textMatches.filter((m) => m.matched).length} / ${textMatches.length}`
+              : activeDocAnalysis
+                ? `${activeDocAnalysis.matchedOccurrenceCount} / ${activeDocAnalysis.matches.length}`
+                : '0 / 0'}
+          </span>
         </div>
       </section>
 

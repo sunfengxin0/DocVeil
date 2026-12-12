@@ -269,6 +269,55 @@ describe('OOXML parser, lossless writeback, and export bundle', () => {
     await expect(parseDocx(missingBody)).rejects.toThrow(/missing w:body/i);
   });
 
+  it('does not flag DrawingML/VML shapes or textboxes as images when no blip/imagedata/media exists', async () => {
+    const buildXmlOnlyDocx = async (bodyInnerXml: string) => {
+      const zip = new JSZip();
+      zip.file(
+        'word/document.xml',
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+  xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+  xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+  xmlns:v="urn:schemas-microsoft-com:vml">
+  <w:body>${bodyInnerXml}</w:body>
+</w:document>`,
+      );
+      return zip.generateAsync({ type: 'arraybuffer' });
+    };
+
+    const shapeTextboxDocx = await buildXmlOnlyDocx(`
+      <w:p>
+        <w:r>
+          <w:drawing>
+            <wp:inline>
+              <a:graphic>
+                <a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                  <wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>纯文本框内容</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp>
+                </a:graphicData>
+              </a:graphic>
+            </wp:inline>
+          </w:drawing>
+        </w:r>
+      </w:p>
+      <w:p>
+        <w:r><w:pict><v:textbox><w:txbxContent><w:p><w:r><w:t>VML文本框</w:t></w:r></w:p></w:txbxContent></v:textbox></w:pict></w:r>
+      </w:p>
+    `);
+    const parsedTextboxOnly = await parseDocx(shapeTextboxDocx);
+    expect(parsedTextboxOnly.hasImages).toBe(false);
+
+    const blipImageDocx = await buildXmlOnlyDocx(`
+      <w:p><w:r><w:drawing><wp:inline><a:graphic><a:graphicData><a:blip/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+    `);
+    expect((await parseDocx(blipImageDocx)).hasImages).toBe(true);
+
+    const vmlImageDocx = await buildXmlOnlyDocx(`
+      <w:p><w:r><w:pict><v:shape><v:imagedata/></v:shape></w:pict></w:r></w:p>
+    `);
+    expect((await parseDocx(vmlImageDocx)).hasImages).toBe(true);
+  });
+
   it('writes back split runs losslessly, preserves styles, clears core metadata, and packages glossary zip', async () => {
     const buffer = await buildSampleDocxBuffer();
     const parsed = await parseDocx(buffer);

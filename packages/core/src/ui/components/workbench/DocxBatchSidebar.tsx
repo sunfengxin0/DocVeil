@@ -5,6 +5,8 @@ import {
   Eraser,
   FileText,
   Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   X,
 } from 'lucide-react';
@@ -23,12 +25,20 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+interface DocxBatchSidebarProps {
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+}
+
 /**
  * Narrow left file-batch sidebar for Word (.docx) batch mode (ADR-0003).
  * Replaces the permanent 50/50 split source pane so the structured review pane
  * gets full reading width while keeping batch navigation clear and consistent with RestorePage.
  */
-export function DocxBatchSidebar() {
+export function DocxBatchSidebar({
+  collapsed = false,
+  onToggleCollapse,
+}: DocxBatchSidebarProps) {
   const appendInputRef = useRef<HTMLInputElement>(null);
   const t = useMessages();
   const {
@@ -160,168 +170,248 @@ export function DocxBatchSidebar() {
       />
 
       {/* Top toolbar */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border px-3">
-        <div className="flex items-center gap-1.5">
-          <span className="text-[13px] font-semibold text-foreground">
-            {t.docxBatchSidebarTitle}
-          </span>
-          <span className="rounded bg-muted px-1.5 py-0 font-mono text-[13px] text-muted-foreground tabular-nums">
-            {docxBatch.length}
-          </span>
-        </div>
+      {collapsed ? (
+        <>
+          <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3 lg:justify-center lg:px-0">
+            <div className="flex items-center gap-1.5 lg:hidden">
+              <span className="text-[13px] font-semibold text-foreground">
+                {t.docxBatchSidebarTitle}
+              </span>
+              <span className="rounded bg-muted px-1.5 py-0 font-mono text-[13px] text-muted-foreground tabular-nums">
+                {docxBatch.length}
+              </span>
+            </div>
+            {onToggleCollapse && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={onToggleCollapse}
+                title={t.docxSidebarExpandAria}
+                aria-label={t.docxSidebarExpandAria}
+                className="h-7 w-7 text-muted-foreground hover:text-foreground"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
 
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={() => appendInputRef.current?.click()}
-            className="text-primary hover:bg-accent hover:text-accent-foreground"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t.docxAddShort}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setConfirmClearOpen(true)}
-            title={t.docxClearButtonTitle}
-            aria-label={t.docxClearButtonTitle}
-            className="h-7 w-7 text-muted-foreground hover:text-destructive"
-          >
-            <Eraser className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      </div>
-
-      {/* Non-blocking import warning */}
-      {notice && (
-        <div className="flex items-start justify-between gap-2 border-b border-warning-border bg-warning-subtle px-3 py-2 text-[13px] text-warning">
-          <span className="leading-snug">{notice}</span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="mt-0.5 shrink-0 cursor-pointer opacity-75 hover:opacity-100"
-            aria-label="Dismiss"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Vertical file list */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
-        <ul className="space-y-1">
-          {docxBatch.map((doc) => {
-            const isActive = doc.id === activeDocx?.id;
-            const enabledCount = doc.spans.filter((s) => s.enabled).length;
-            const totalCount = doc.spans.length;
-
-            return (
-              <li key={doc.id}>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setActiveDocxId(doc.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setActiveDocxId(doc.id);
-                    }
-                  }}
-                  className={cn(
-                    'group flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2 transition-colors duration-150',
-                    isActive
-                      ? 'border-primary/40 bg-accent/60 text-foreground'
-                      : 'border-transparent bg-transparent text-foreground hover:bg-muted/60',
-                  )}
-                >
-                  <div className="mt-0.5 shrink-0">
-                    {doc.status === 'parsing' || doc.status === 'detecting' ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                    ) : doc.status === 'error' ? (
-                      <AlertCircle className="h-4 w-4 text-destructive" />
-                    ) : (
-                      <FileText
-                        className={cn(
-                          'h-4 w-4',
-                          isActive ? 'text-primary' : 'text-muted-foreground',
-                        )}
-                      />
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <div
-                      className={cn(
-                        'truncate text-[13px] leading-snug',
-                        isActive ? 'font-semibold text-foreground' : 'font-medium text-foreground',
-                      )}
-                      title={doc.name}
-                    >
-                      {doc.name}
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground tabular-nums">
-                      <span className="rounded bg-muted px-1 py-0 font-mono text-[11px] font-medium uppercase text-muted-foreground">
-                        {resolveItemKind(doc)}
-                      </span>
-                      <span>{formatFileSize(doc.size)}</span>
-                      {doc.status === 'ready' && (
-                        <span
-                          className={cn(
-                            'rounded px-1.5 py-0 font-mono text-[12px]',
-                            isActive
-                              ? 'bg-primary/12 text-primary'
-                              : 'bg-muted text-muted-foreground',
-                          )}
-                        >
-                          {enabledCount}/{totalCount}
-                        </span>
-                      )}
-                      {doc.status === 'error' && (
-                        <span className="text-destructive">{t.docxFailedShort}</span>
-                      )}
-                    </div>
-                  </div>
-
+          <div className="hidden min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto py-2.5 lg:flex">
+            <span
+              className="rounded bg-muted px-1.5 py-0.5 font-mono text-[13px] leading-none font-medium text-muted-foreground tabular-nums"
+              title={formatMessage(t.docxBatchFilesTitle, { count: docxBatch.length })}
+            >
+              {docxBatch.length}
+            </span>
+            <div className="flex flex-col items-center gap-1">
+              {docxBatch.map((doc) => {
+                const isActive = doc.id === activeDocx?.id;
+                return (
                   <button
+                    key={doc.id}
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removeDocxFile(doc.id);
-                    }}
-                    title={t.docxRemoveDocAria}
-                    aria-label={t.docxRemoveDocAria}
-                    className="mt-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-destructive-subtle hover:text-destructive focus-visible:opacity-100"
+                    onClick={() => setActiveDocxId(doc.id)}
+                    title={doc.name}
+                    aria-label={doc.name}
+                    className={cn(
+                      'flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border transition-colors duration-150',
+                      isActive
+                        ? 'border-primary/40 bg-accent/60 text-primary'
+                        : 'border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                    )}
                   >
-                    <X className="h-3.5 w-3.5" />
+                    {doc.status === 'parsing' || doc.status === 'detecting' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                    ) : doc.status === 'error' ? (
+                      <AlertCircle className="h-3.5 w-3.5 text-destructive" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5" />
+                    )}
                   </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border px-3">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-[13px] font-semibold text-foreground">
+                {t.docxBatchSidebarTitle}
+              </span>
+              <span className="shrink-0 rounded bg-muted px-1.5 py-0 font-mono text-[13px] text-muted-foreground tabular-nums">
+                {docxBatch.length}
+              </span>
+            </div>
 
-      {/* Footer summary & return to text mode */}
-      <div className="space-y-2 border-t border-border bg-muted/40 px-3 py-2.5 text-[13px] text-muted-foreground">
-        <div className="flex items-center justify-between tabular-nums">
-          <span>{t.docxBatchTotalMasked}</span>
-          <span className="font-mono font-medium text-foreground">{totalMasked}</span>
-        </div>
-        <p className="leading-relaxed">{t.docxBatchSidebarHint}</p>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={() => setConfirmClearOpen(true)}
-          className="w-full justify-start px-1.5 text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          {t.docxBackToText}
-        </Button>
-      </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => appendInputRef.current?.click()}
+                className="text-primary hover:bg-accent hover:text-accent-foreground"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t.docxAddShort}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setConfirmClearOpen(true)}
+                title={t.docxClearButtonTitle}
+                aria-label={t.docxClearButtonTitle}
+                className="h-7 w-7 text-muted-foreground hover:text-destructive"
+              >
+                <Eraser className="h-3.5 w-3.5" />
+              </Button>
+              {onToggleCollapse && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={onToggleCollapse}
+                  title={t.docxSidebarCollapseAria}
+                  aria-label={t.docxSidebarCollapseAria}
+                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                >
+                  <PanelLeftClose className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Non-blocking import warning */}
+          {notice && (
+            <div className="flex items-start justify-between gap-2 border-b border-warning-border bg-warning-subtle px-3 py-2 text-[13px] text-warning">
+              <span className="leading-snug">{notice}</span>
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                className="mt-0.5 shrink-0 cursor-pointer opacity-75 hover:opacity-100"
+                aria-label={t.dismissAria}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Vertical file list */}
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">
+            <ul className="space-y-1">
+              {docxBatch.map((doc) => {
+                const isActive = doc.id === activeDocx?.id;
+                const enabledCount = doc.spans.filter((s) => s.enabled).length;
+                const totalCount = doc.spans.length;
+
+                return (
+                  <li key={doc.id}>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setActiveDocxId(doc.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setActiveDocxId(doc.id);
+                        }
+                      }}
+                      className={cn(
+                        'group flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2 transition-colors duration-150',
+                        isActive
+                          ? 'border-primary/40 bg-accent/60 text-foreground'
+                          : 'border-transparent bg-transparent text-foreground hover:bg-muted/60',
+                      )}
+                    >
+                      <div className="mt-0.5 shrink-0">
+                        {doc.status === 'parsing' || doc.status === 'detecting' ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                        ) : doc.status === 'error' ? (
+                          <AlertCircle className="h-4 w-4 text-destructive" />
+                        ) : (
+                          <FileText
+                            className={cn(
+                              'h-4 w-4',
+                              isActive ? 'text-primary' : 'text-muted-foreground',
+                            )}
+                          />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className={cn(
+                            'truncate text-[13px] leading-snug',
+                            isActive ? 'font-semibold text-foreground' : 'font-medium text-foreground',
+                          )}
+                          title={doc.name}
+                        >
+                          {doc.name}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground tabular-nums">
+                          <span className="rounded bg-muted px-1 py-0 font-mono text-[13px] font-medium uppercase text-muted-foreground">
+                            {resolveItemKind(doc)}
+                          </span>
+                          <span>{formatFileSize(doc.size)}</span>
+                          {doc.status === 'ready' && (
+                            <span
+                              className={cn(
+                                'rounded px-1.5 py-0 font-mono text-[13px]',
+                                isActive
+                                  ? 'bg-primary/12 text-primary'
+                                  : 'bg-muted text-muted-foreground',
+                              )}
+                            >
+                              {enabledCount}/{totalCount}
+                            </span>
+                          )}
+                          {doc.status === 'error' && (
+                            <span className="text-destructive">{t.docxFailedShort}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeDocxFile(doc.id);
+                        }}
+                        title={t.docxRemoveDocAria}
+                        aria-label={t.docxRemoveDocAria}
+                        className="mt-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-destructive-subtle hover:text-destructive focus-visible:opacity-100"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* Footer summary & return to text mode */}
+          <div className="space-y-2 border-t border-border bg-muted/40 px-3 py-2.5 text-[13px] text-muted-foreground">
+            <div className="flex items-center justify-between tabular-nums">
+              <span>{t.docxBatchTotalMasked}</span>
+              <span className="font-mono font-medium text-foreground">{totalMasked}</span>
+            </div>
+            <p className="leading-relaxed">{t.docxBatchSidebarHint}</p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => setConfirmClearOpen(true)}
+              className="w-full justify-start px-1.5 text-muted-foreground hover:text-foreground"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {t.docxBackToText}
+            </Button>
+          </div>
+        </>
+      )}
 
       <ConfirmDialog
         open={confirmClearOpen}

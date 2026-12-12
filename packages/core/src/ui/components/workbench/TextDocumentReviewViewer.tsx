@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import {
   AlertCircle,
+  Check,
   Image as ImageIcon,
   Link2,
   Loader2,
@@ -264,7 +265,7 @@ export function TextDocumentReviewViewer({
                 {renderInlineNodes(node.children, `${key}-l`)}
               </span>
               {hrefHits.length > 0 && (
-                <span className="ml-1 inline-flex flex-wrap items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 align-baseline text-[12px] text-muted-foreground">
+                <span className="ml-1 inline-flex flex-wrap items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 align-baseline text-[13px] text-muted-foreground">
                   <Link2 className="h-3 w-3 shrink-0" />
                   {hrefHits.map((sp) => (
                     <RedactionPill
@@ -293,7 +294,7 @@ export function TextDocumentReviewViewer({
                   className="max-h-80 max-w-full rounded-md border border-border object-contain"
                 />
                 {altHasRange && (
-                  <span className="text-[12px] text-muted-foreground">
+                  <span className="text-[13px] text-muted-foreground">
                     {renderRangeWithPills(rawText, node.altStart, node.altEnd, sortedSpans, {
                       ...pillOpts,
                       inlineGroupId: `${key}-alt`,
@@ -332,7 +333,7 @@ export function TextDocumentReviewViewer({
                 </span>
               )}
               {srcHasRange && (
-                <span className="break-all font-mono text-[12px] text-muted-foreground">
+                <span className="break-all font-mono text-[13px] text-muted-foreground">
                   {renderRangeWithPills(rawText, node.srcStart, node.srcEnd, sortedSpans, {
                     ...pillOpts,
                     inlineGroupId: `${key}-src`,
@@ -386,7 +387,7 @@ export function TextDocumentReviewViewer({
               className="my-3 overflow-hidden rounded-lg border border-border bg-muted/50"
             >
               {block.language && (
-                <div className="border-b border-border bg-muted/70 px-3 py-1 font-mono text-[12px] text-muted-foreground select-none">
+                <div className="border-b border-border bg-muted/70 px-3 py-1 font-mono text-[13px] text-muted-foreground select-none">
                   {block.language}
                 </div>
               )}
@@ -427,13 +428,19 @@ export function TextDocumentReviewViewer({
                   className={cn(li.checked !== undefined && 'list-none -ml-4 flex items-start gap-2')}
                 >
                   {li.checked !== undefined && (
-                    <input
-                      type="checkbox"
-                      checked={li.checked}
-                      readOnly
-                      tabIndex={-1}
-                      className="mt-2 h-3.5 w-3.5 shrink-0 accent-primary"
-                    />
+                    <span
+                      role="checkbox"
+                      aria-checked={li.checked}
+                      aria-readonly="true"
+                      className={cn(
+                        'mt-1.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border shadow-2xs select-none',
+                        li.checked
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-input bg-card text-transparent',
+                      )}
+                    >
+                      {li.checked && <Check className="h-3 w-3 stroke-[2.5]" />}
+                    </span>
                   )}
                   <div className="min-w-0 flex-1">{renderBlocks(li.blocks, `${key}-li-${liIdx}`)}</div>
                 </li>

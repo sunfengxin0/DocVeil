@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Trash2, Download, Upload, AlertTriangle, Search } from 'lucide-react';
+import { type ChangeEvent, useEffect, useRef, useState } from 'react';
+import { Trash2, Download, Upload, AlertTriangle, Search, CheckCircle2, X } from 'lucide-react';
+import type { CategoryId } from '../../../types';
+import { parseImportedGlossaryJson } from '../../../engine/restore';
 import { useAppStore } from '../../store/useAppStore';
 import { useMappingStore } from '../../store/useMappingStore';
-import { formatMessage, useMessages } from '../../edition/context';
+import { formatMessage, useEdition, useMessages } from '../../edition/context';
 import {
   Sheet,
   SheetContent,
@@ -14,11 +16,19 @@ import {
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 
+interface ImportNotice {
+  tone: 'success' | 'warning' | 'error';
+  message: string;
+}
+
 export function MappingDrawer() {
   const { mappingDrawerOpen, setMappingDrawerOpen } = useAppStore();
-  const { entries, deleteEntry, clearAll } = useMappingStore();
+  const { entries, commitEntries, deleteEntry, clearAll } = useMappingStore();
+  const { rulePack } = useEdition();
   const [query, setQuery] = useState('');
   const [confirmingClear, setConfirmingClear] = useState(false);
+  const [importNotice, setImportNotice] = useState<ImportNotice | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const t = useMessages();
 
   useEffect(() => {
@@ -26,6 +36,14 @@ export function MappingDrawer() {
       setConfirmingClear(false);
     }
   }, [mappingDrawerOpen, entries.length]);
+
+  useEffect(() => {
+    if (!importNotice || importNotice.tone !== 'success') return;
+    const timer = setTimeout(() => {
+      setImportNotice((cur) => (cur === importNotice ? null : cur));
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [importNotice]);
 
   const filtered = entries.filter(
     (e) =>
@@ -44,11 +62,62 @@ export function MappingDrawer() {
     URL.revokeObjectURL(url);
   };
 
+  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const raw = await file.text();
+      const parsed = parseImportedGlossaryJson(raw, file.name, rulePack);
+      if (parsed.entries.length === 0) {
+        setImportNotice({ tone: 'warning', message: t.mappingImportNoEntries });
+        return;
+      }
+
+      const nextCounters: Partial<Record<CategoryId, number>> = {};
+      for (const entry of parsed.entries) {
+        const numMatch = entry.placeholder.match(/(\d+)\]$/);
+        if (numMatch) {
+          const val = Number(numMatch[1]);
+          nextCounters[entry.category] = Math.max(nextCounters[entry.category] ?? 0, val);
+        }
+      }
+
+      commitEntries(
+        parsed.entries.map((entry) => ({
+          original: entry.original,
+          normalizedKey: entry.normalizedKey,
+          placeholder: entry.placeholder,
+          category: entry.category,
+        })),
+        nextCounters,
+      );
+
+      setImportNotice({
+        tone: 'success',
+        message: formatMessage(t.mappingImportSuccess, { count: parsed.entries.length }),
+      });
+    } catch {
+      setImportNotice({ tone: 'error', message: t.mappingImportInvalid });
+    }
+  };
+
+  const noticeClassName =
+    importNotice?.tone === 'success'
+      ? 'border-success-border bg-success-subtle text-success'
+      : importNotice?.tone === 'warning'
+        ? 'border-warning-border bg-warning-subtle text-warning'
+        : 'border-destructive-border bg-destructive-subtle text-destructive';
+
   return (
     <Sheet
       open={mappingDrawerOpen}
       onOpenChange={(open) => {
-        if (!open) setConfirmingClear(false);
+        if (!open) {
+          setConfirmingClear(false);
+          setImportNotice(null);
+        }
         setMappingDrawerOpen(open);
       }}
     >
@@ -79,6 +148,38 @@ export function MappingDrawer() {
             />
           </div>
         </div>
+
+        {importNotice && (
+          <div
+            role="status"
+            className={`flex items-center justify-between gap-2 border-b px-4 py-2 text-[13px] ${noticeClassName}`}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              {importNotice.tone === 'success' ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+              )}
+              <span className="truncate">{importNotice.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setImportNotice(null)}
+              aria-label={t.dismissAria}
+              className="shrink-0 rounded p-0.5 opacity-80 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".json"
+          className="hidden"
+          onChange={handleImportFile}
+        />
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-1">
           {filtered.length === 0 ? (
@@ -151,7 +252,12 @@ export function MappingDrawer() {
                 <Download className="h-3.5 w-3.5" />
                 {t.exportJson}
               </Button>
-              <Button type="button" variant="outline" size="xs">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => importInputRef.current?.click()}
+              >
                 <Upload className="h-3.5 w-3.5" />
                 {t.importJson}
               </Button>

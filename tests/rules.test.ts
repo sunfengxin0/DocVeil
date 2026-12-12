@@ -121,6 +121,48 @@ describe('Split regional rule packs (packZh vs packEn)', () => {
     const orgs = resolveConflicts(rawZh, new Set()).filter((r) => r.category === 'organization');
     expect(orgs.map((o) => o.original)).toEqual(['Acme Global LLC']);
   });
+
+  it('handles captureGroup indices cleanly when value overlaps prefix label, and resolves priorities across universal P0/P1 rules', () => {
+    const text = [
+      'CVV2: 222, Exp: 08/29, VIN: 1HGCM82633A004352, SWIFT: ICBCCNBJ',
+      'Server IPv6: 2001:db8::1, MAC: 00:1A:2B:3C:4D:5E, Time: 14:35:20',
+      'DB: postgres://admin:pass123@db.internal:5432/prod, Anthropic: sk-ant-api03-abcdef1234567890abcdef',
+      'DOB: 1990-05-12, Meeting: 2026-04-15, BTC: bc1qr23clxd5mzfsh79vn6pg0kaytjeq8w4ueyq49w',
+    ].join('\n');
+
+    const raw = runRuleEngine(
+      text,
+      {
+        enabledRules: enableAllInPack(packEn),
+        whitelist: [],
+        customTerms: [],
+      },
+      packEn,
+    );
+    const resolved = resolveConflicts(raw, new Set());
+    const pairs = resolved.map((r) => `${r.category}:${r.original}`);
+
+    expect(pairs).toContain('card_security:222');
+    expect(pairs).toContain('card_security:08/29');
+    expect(pairs).toContain('vin:1HGCM82633A004352');
+    expect(pairs).toContain('swift_bic:ICBCCNBJ');
+    expect(pairs).toContain('network:2001:db8::1');
+    expect(pairs).toContain('network:00:1A:2B:3C:4D:5E');
+    expect(pairs).not.toContain('network:14:35:20');
+    expect(pairs).toContain('secret:postgres://admin:pass123@db.internal:5432/prod');
+    expect(pairs).toContain('secret:sk-ant-api03-abcdef1234567890abcdef');
+    expect(pairs).toContain('dob:1990-05-12');
+    expect(pairs).toContain('date:2026-04-15');
+    expect(pairs).toContain('crypto:bc1qr23clxd5mzfsh79vn6pg0kaytjeq8w4ueyq49w');
+  });
+
+  it('enforces unique placeholderPrefixes within both packZh and packEn', () => {
+    for (const pack of [packZh, packEn]) {
+      const prefixes = pack.categories.map((c) => c.placeholderPrefix);
+      prefixes.push(pack.customPlaceholderPrefix);
+      expect(new Set(prefixes).size).toBe(prefixes.length);
+    }
+  });
 });
 
 describe('Edition-scoped restore scanner', () => {

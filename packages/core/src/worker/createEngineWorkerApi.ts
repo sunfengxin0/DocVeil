@@ -35,11 +35,7 @@ export function createEngineWorkerApi(rulePack: RulePack) {
       const ruleHits = runRuleEngine(text, options, rulePack);
       const nerHits =
         includeNer && nerProvider.isReady()
-          ? await nerProvider.detect(text, {
-              person: Boolean(options.enabledRules.person),
-              organization: Boolean(options.enabledRules.organization),
-              address: Boolean(options.enabledRules.address),
-            })
+          ? await nerProvider.detect(text, options.enabledRules)
           : [];
 
       const whitelistSet = new Set(
@@ -67,11 +63,6 @@ export function createEngineWorkerApi(rulePack: RulePack) {
       let nerDetectionsByCell: Map<string, RawDetection[]> | undefined;
 
       if (nerProvider.isReady()) {
-        const nerOptions = {
-          person: Boolean(options.ruleOptions.enabledRules.person),
-          organization: Boolean(options.ruleOptions.enabledRules.organization),
-          address: Boolean(options.ruleOptions.enabledRules.address),
-        };
         for (let fIdx = 0; fIdx < files.length; fIdx += 1) {
           const file = files[fIdx];
           for (let sIdx = 0; sIdx < file.sheets.length; sIdx += 1) {
@@ -88,7 +79,7 @@ export function createEngineWorkerApi(rulePack: RulePack) {
               for (const col of nerCols) {
                 const val = row[col.colIndex];
                 if (!val || !val.trim()) continue;
-                const hits = await nerProvider.detect(val, nerOptions);
+                const hits = await nerProvider.detect(val, options.ruleOptions.enabledRules);
                 if (hits.length > 0) {
                   if (!nerDetectionsByCell) nerDetectionsByCell = new Map();
                   nerDetectionsByCell.set(`${fIdx}:${sIdx}:${r}:${col.colIndex}`, hits);

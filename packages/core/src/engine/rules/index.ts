@@ -17,17 +17,37 @@ export {
 export {
   createAmountRule,
   createBankCardRule,
+  createCardSecurityRule,
+  createCryptoRule,
+  createDateRule,
+  createDobRule,
   createEmailRule,
   createNetworkRule,
   createPassportRule,
   createSecretRule,
+  createSwiftBicRule,
+  createVinRule,
   type AmountRuleFactoryOptions,
+  type CryptoRuleFactoryOptions,
+  type DateRuleFactoryOptions,
+  type DobRuleFactoryOptions,
   type NetworkRuleFactoryOptions,
   type PassportRuleFactoryOptions,
   type SecretRuleFactoryOptions,
+  type SwiftBicRuleFactoryOptions,
   type UniversalRuleFactoryOptions,
+  type VinRuleFactoryOptions,
 } from './factories';
-export { isValidIpv4, isValidLuhn } from './validators';
+export {
+  isPlausibleDate,
+  isValidBech32Btc,
+  isValidIpv4,
+  isValidIpv6,
+  isValidLuhn,
+  isValidMacAddress,
+  isValidSwiftBic,
+  isValidVin,
+} from './validators';
 
 /**
  * Synchronous rule + Aho-Corasick dictionary detection layer (< 10ms),
@@ -44,7 +64,9 @@ export function runRuleEngine(
 
   for (const spec of compiled.regexRules) {
     if (!options.enabledRules[spec.category]) continue;
-    const regex = new RegExp(spec.pattern.source, spec.pattern.flags);
+    const baseFlags = spec.pattern.flags;
+    const flags = spec.captureGroup && !baseFlags.includes('d') ? `${baseFlags}d` : baseFlags;
+    const regex = new RegExp(spec.pattern.source, flags);
     let match: RegExpExecArray | null;
 
     while ((match = regex.exec(text)) !== null) {
@@ -53,10 +75,18 @@ export function runRuleEngine(
 
       if (spec.captureGroup && match[spec.captureGroup]) {
         const captured = match[spec.captureGroup];
-        const innerOffset = value.indexOf(captured);
-        if (innerOffset >= 0) {
-          start += innerOffset;
+        const indices = (match as RegExpExecArray & { indices?: Array<[number, number] | undefined> })
+          .indices;
+        const capRange = indices?.[spec.captureGroup];
+        if (capRange) {
+          start = capRange[0];
           value = captured;
+        } else {
+          const innerOffset = value.lastIndexOf(captured);
+          if (innerOffset >= 0) {
+            start += innerOffset;
+            value = captured;
+          }
         }
       }
 

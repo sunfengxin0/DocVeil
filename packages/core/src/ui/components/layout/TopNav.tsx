@@ -1,4 +1,4 @@
-import { ShieldCheck, BookKey, Globe } from 'lucide-react';
+import { BookKey, Globe } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useMappingStore } from '../../store/useMappingStore';
 import { useEdition, useMessages } from '../../edition/context';
@@ -15,6 +15,13 @@ export function TopNav() {
   const t = useMessages();
   const hasMultipleLocales =
     Boolean(edition.locales) && Object.keys(edition.locales!).length > 1;
+  const metaEnv = (
+    import.meta as unknown as {
+      env?: { VITE_EDITION_SWITCH_URL?: string; VITE_EDITION_SWITCH_LABEL?: string };
+    }
+  ).env;
+  const editionSwitchUrl = metaEnv?.VITE_EDITION_SWITCH_URL?.trim();
+  const editionSwitchLabel = metaEnv?.VITE_EDITION_SWITCH_LABEL?.trim();
 
   const navItems: Array<{ id: ActiveView; label: string; mobileLabel: string }> = [
     { id: 'workbench', label: t.navWorkbench, mobileLabel: t.navWorkbenchMobile },
@@ -32,7 +39,36 @@ export function TopNav() {
           className="flex shrink-0 items-center gap-2 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer"
         >
           <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <ShieldCheck className="h-4 w-4" />
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+              className="h-4 w-4"
+            >
+              <path
+                d="M3.5 2h6l3 3v9a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M9.5 2v3h3"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <rect x="4.75" y="7.25" width="6.5" height="1.75" rx="0.5" fill="currentColor" />
+              <rect
+                x="4.75"
+                y="10.5"
+                width="4.5"
+                height="1.75"
+                rx="0.5"
+                fill="currentColor"
+                opacity="0.7"
+              />
+            </svg>
           </span>
           <span className="hidden text-base font-semibold tracking-tight text-foreground sm:inline">
             {t.brandName}
@@ -41,7 +77,7 @@ export function TopNav() {
 
         <nav
           className="flex min-w-0 items-center gap-0.5 overflow-x-auto sm:gap-1"
-          aria-label="Primary navigation"
+          aria-label={t.primaryNavAria}
         >
           {navItems.map((item) => {
             const active = activeView === item.id;
@@ -84,6 +120,20 @@ export function TopNav() {
             </TooltipTrigger>
             <TooltipContent>{t.switchLanguageTooltip}</TooltipContent>
           </Tooltip>
+        )}
+
+        {!hasMultipleLocales && editionSwitchUrl && editionSwitchLabel && (
+          <Button
+            asChild
+            variant="ghost"
+            size="sm"
+            className="h-8 px-2 text-foreground sm:px-2.5"
+          >
+            <a href={editionSwitchUrl} aria-label={editionSwitchLabel}>
+              <Globe className="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{editionSwitchLabel}</span>
+            </a>
+          </Button>
         )}
 
         <Button

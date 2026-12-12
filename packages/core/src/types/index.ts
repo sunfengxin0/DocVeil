@@ -112,7 +112,7 @@ export interface NerProvider {
   init(modelSource?: string, onProgress?: NerProgressCallback): Promise<void>;
   detect(
     text: string,
-    enabledSemantic: { person: boolean; organization: boolean; address: boolean },
+    enabledRules: Record<string, boolean>,
   ): Promise<RawDetection[]>;
 }
 

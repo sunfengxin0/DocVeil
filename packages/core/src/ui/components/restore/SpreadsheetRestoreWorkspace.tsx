@@ -14,6 +14,13 @@ import {
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../ui/select';
 import { VirtualizedSheetTable } from '../spreadsheet/VirtualizedSheetTable';
 import {
   analyzeSpreadsheetRestore,
@@ -36,6 +43,8 @@ interface SpreadsheetRestoreWorkspaceProps {
   onAddMoreFiles: () => void;
   onNotice: (msg: string) => void;
 }
+
+const UNBOUND_TRANSFORM_VALUE = '__unbound__';
 
 export function SpreadsheetRestoreWorkspace({
   effectiveEntries,
@@ -115,8 +124,8 @@ export function SpreadsheetRestoreWorkspace({
   const activeSheet = activeItem?.parsed?.sheets[activeItem.activeSheetIndex] ?? activeItem?.parsed?.sheets[0] ?? null;
   const activeRestored = restoredSheets?.[activeItem?.activeSheetIndex ?? 0] ?? restoredSheets?.[0] ?? null;
 
-  const filteredPlaceholders = useMemo(() => {
-    if (!analysis) return [];
+  const { filteredPlaceholders, totalFilteredCount } = useMemo(() => {
+    if (!analysis) return { filteredPlaceholders: [], totalFilteredCount: 0 };
     const q = searchQuery.trim().toLowerCase();
     const list: Array<{
       placeholder: string;
@@ -125,6 +134,7 @@ export function SpreadsheetRestoreWorkspace({
       count: number;
       category: CategoryId;
     }> = [];
+    let total = 0;
     for (const g of analysis.categoryGroups) {
       for (const p of g.placeholders) {
         if (onlyUnmatched && p.matched) continue;
@@ -135,11 +145,13 @@ export function SpreadsheetRestoreWorkspace({
         ) {
           continue;
         }
-        list.push({ ...p, category: g.category });
-        if (list.length >= 100) return list;
+        total += 1;
+        if (list.length < 100) {
+          list.push({ ...p, category: g.category });
+        }
       }
     }
-    return list;
+    return { filteredPlaceholders: list, totalFilteredCount: total };
   }, [analysis, searchQuery, onlyUnmatched]);
 
   const readyItems = useMemo(
@@ -200,8 +212,8 @@ export function SpreadsheetRestoreWorkspace({
                     e.stopPropagation();
                     removeSpreadsheetFile(item.id);
                   }}
-                  className="ml-0.5 text-muted-foreground hover:text-destructive"
-                  aria-label="Remove"
+                  className="ml-0.5 cursor-pointer text-muted-foreground hover:text-destructive"
+                  aria-label={t.removeAria}
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -217,63 +229,76 @@ export function SpreadsheetRestoreWorkspace({
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-[13px]">
           {/* 1. Format-Preserving Transforms (v2 glossary) with manual column rebinding */}
           {columnTransforms.length > 0 && activeItem?.parsed && (
-            <div className="space-y-2 rounded-md border border-primary/20 bg-primary/5 p-2.5">
-              <h3 className="font-medium text-foreground">
-                {formatMessage(t.sheetRestoreTransformsHeader, { count: columnTransforms.length })}
-              </h3>
-              {columnTransforms.map((tx) => {
-                const binding = analysis?.matchedTransformBindings[tx.id] ?? null;
-                const enabled = !disabledTransformIds[tx.id];
-                const currentVal = binding ? `${binding.sheetName}::${binding.colIndex}` : '';
-                return (
-                  <div key={tx.id} className="space-y-1 rounded border border-border bg-card p-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="flex cursor-pointer items-center gap-1.5 font-medium">
-                        <Checkbox
-                          checked={enabled}
-                          onCheckedChange={() => toggleTransformDisabled(tx.id)}
-                        />
-                        <span className="truncate">{tx.semanticHeader}</span>
-                      </label>
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[13px] text-muted-foreground">
-                        {tx.kind === 'affine_number'
-                          ? t.sheetRestoreKindAffine
-                          : t.sheetRestoreKindDateShift}
-                      </span>
+            <div className="overflow-hidden rounded-md border border-border bg-card">
+              <div className="border-b border-border bg-muted/40 px-2.5 py-1.5">
+                <h3 className="font-medium text-foreground">
+                  {formatMessage(t.sheetRestoreTransformsHeader, { count: columnTransforms.length })}
+                </h3>
+              </div>
+              <div className="divide-y divide-border">
+                {columnTransforms.map((tx) => {
+                  const binding = analysis?.matchedTransformBindings[tx.id] ?? null;
+                  const enabled = !disabledTransformIds[tx.id];
+                  const currentVal = binding
+                    ? `${binding.sheetName}::${binding.colIndex}`
+                    : UNBOUND_TRANSFORM_VALUE;
+                  return (
+                    <div key={tx.id} className="space-y-1.5 p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+                          <Checkbox
+                            checked={enabled}
+                            onCheckedChange={() => toggleTransformDisabled(tx.id)}
+                          />
+                          <span className="truncate">{tx.semanticHeader}</span>
+                        </label>
+                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[13px] text-muted-foreground">
+                          {tx.kind === 'affine_number'
+                            ? t.sheetRestoreKindAffine
+                            : t.sheetRestoreKindDateShift}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 pl-5">
+                        <span className="shrink-0 text-[13px] text-muted-foreground">
+                          {t.sheetRestoreTargetColLabel}
+                        </span>
+                        <Select
+                          value={currentVal}
+                          onValueChange={(val) => {
+                            if (val === UNBOUND_TRANSFORM_VALUE) return;
+                            const sepIdx = val.lastIndexOf('::');
+                            if (sepIdx <= 0) return;
+                            const sheetName = val.slice(0, sepIdx);
+                            const colIndex = Number.parseInt(val.slice(sepIdx + 2), 10);
+                            if (!Number.isNaN(colIndex)) {
+                              setTransformBinding(tx.id, { sheetName, colIndex });
+                            }
+                          }}
+                        >
+                          <SelectTrigger className="h-7 min-w-0 flex-1 bg-card text-[13px]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={UNBOUND_TRANSFORM_VALUE}>
+                              {t.sheetRestoreUnmatchedSelectOption}
+                            </SelectItem>
+                            {activeItem.parsed?.sheets.flatMap((s) =>
+                              s.columns.map((c) => (
+                                <SelectItem
+                                  key={`${s.name}::${c.colIndex}`}
+                                  value={`${s.name}::${c.colIndex}`}
+                                >
+                                  {s.name} / {c.semanticHeader}
+                                </SelectItem>
+                              )),
+                            )}
+                          </SelectContent>
+                        </Select>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 pl-5">
-                      <span className="shrink-0 text-[13px] text-muted-foreground">
-                        {t.sheetRestoreTargetColLabel}
-                      </span>
-                      <select
-                        value={currentVal}
-                        onChange={(e) => {
-                          const [sheetName, colStr] = e.target.value.split('::');
-                          if (sheetName !== undefined && colStr !== undefined) {
-                            setTransformBinding(tx.id, {
-                              sheetName,
-                              colIndex: parseInt(colStr, 10),
-                            });
-                          }
-                        }}
-                        className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-1.5 text-[13px]"
-                      >
-                        <option value="">{t.sheetRestoreUnmatchedSelectOption}</option>
-                        {activeItem.parsed?.sheets.flatMap((s) =>
-                          s.columns.map((c) => (
-                            <option
-                              key={`${s.name}::${c.colIndex}`}
-                              value={`${s.name}::${c.colIndex}`}
-                            >
-                              {s.name} / {c.semanticHeader}
-                            </option>
-                          )),
-                        )}
-                      </select>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -400,6 +425,14 @@ export function SpreadsheetRestoreWorkspace({
                   </div>
                 ))
               )}
+              {totalFilteredCount > 100 && (
+                <p className="bg-muted/40 px-2.5 py-1.5 text-center text-[13px] text-muted-foreground">
+                  {formatMessage(t.sheetRestoreTruncatedHint, {
+                    shown: filteredPlaceholders.length,
+                    total: totalFilteredCount,
+                  })}
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -407,33 +440,79 @@ export function SpreadsheetRestoreWorkspace({
 
       {/* Right virtualized restored preview + export bar */}
       <div className="flex min-h-0 flex-col bg-background">
-        {activeItem?.parsed && (
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5 text-[13px]">
-            <div className="flex items-center gap-1 overflow-x-auto">
-              {activeItem.parsed.sheets.map((s, idx) => (
-                <button
-                  key={`${s.name}-${idx}`}
-                  type="button"
-                  onClick={() => setSpreadsheetSheetIndex(activeItem.id, idx)}
-                  className={cn(
-                    'flex items-center gap-1 rounded px-2 py-1 text-[13px]',
-                    idx === activeItem.activeSheetIndex
-                      ? 'bg-primary/10 font-medium text-primary'
-                      : 'text-muted-foreground hover:bg-muted',
-                  )}
-                >
-                  <Table2 className="h-3.5 w-3.5" />
-                  <span>{s.name}</span>
-                </button>
-              ))}
-            </div>
-            <span className="shrink-0 font-mono text-[13px] text-muted-foreground tabular-nums">
+        <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-[13px] lg:h-11 lg:flex-nowrap lg:py-0">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            {activeItem?.parsed?.sheets.map((s, idx) => (
+              <button
+                key={`${s.name}-${idx}`}
+                type="button"
+                onClick={() => setSpreadsheetSheetIndex(activeItem.id, idx)}
+                className={cn(
+                  'flex shrink-0 cursor-pointer items-center gap-1 rounded px-2.5 py-1 text-[13px] transition-colors',
+                  idx === activeItem.activeSheetIndex
+                    ? 'bg-card font-medium text-foreground shadow-2xs ring-1 ring-border'
+                    : 'text-muted-foreground hover:bg-card/60',
+                )}
+              >
+                <Table2 className="h-3.5 w-3.5" />
+                <span>{s.name}</span>
+              </button>
+            ))}
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
+            <span className="font-mono text-[13px] text-muted-foreground tabular-nums">
               {analysis
                 ? `${analysis.totalMatchedOccurrences.toLocaleString()} / ${(analysis.totalMatchedOccurrences + analysis.totalUnmatchedOccurrences).toLocaleString()}`
                 : '0 / 0'}
             </span>
+            {readyItems.length <= 1 ? (
+              <Button
+                type="button"
+                size="xs"
+                disabled={readyItems.length === 0 || isExporting}
+                onClick={() => void handleExport(readyItems)}
+              >
+                {isExporting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                {t.sheetRestoreExportSingle}
+              </Button>
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={!activeItem || activeItem.status !== 'ready' || isExporting}
+                  onClick={() => {
+                    if (activeItem && activeItem.status === 'ready') {
+                      void handleExport([activeItem]);
+                    }
+                  }}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t.sheetRestoreExportCurrent}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  className="tabular-nums"
+                  disabled={readyItems.length === 0 || isExporting}
+                  onClick={() => void handleExport(readyItems)}
+                >
+                  {isExporting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Archive className="h-3.5 w-3.5" />
+                  )}
+                  {formatMessage(t.sheetRestoreExportAllZip, { count: readyItems.length })}
+                </Button>
+              </>
+            )}
           </div>
-        )}
+        </div>
 
         <div className="min-h-0 flex-1">
           {activeItem?.status === 'parsing' ? (
@@ -457,54 +536,6 @@ export function SpreadsheetRestoreWorkspace({
               columns={activeSheet.columns}
             />
           ) : null}
-        </div>
-
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-card px-4 py-2.5">
-          {readyItems.length <= 1 ? (
-            <Button
-              type="button"
-              size="sm"
-              disabled={readyItems.length === 0 || isExporting}
-              onClick={() => void handleExport(readyItems)}
-            >
-              {isExporting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              {t.sheetRestoreExportSingle}
-            </Button>
-          ) : (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!activeItem || activeItem.status !== 'ready' || isExporting}
-                onClick={() => {
-                  if (activeItem && activeItem.status === 'ready') {
-                    void handleExport([activeItem]);
-                  }
-                }}
-              >
-                <Download className="h-3.5 w-3.5" />
-                {t.sheetRestoreExportCurrent}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={readyItems.length === 0 || isExporting}
-                onClick={() => void handleExport(readyItems)}
-              >
-                {isExporting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Archive className="h-3.5 w-3.5" />
-                )}
-                {formatMessage(t.sheetRestoreExportAllZip, { count: readyItems.length })}
-              </Button>
-            </>
-          )}
         </div>
       </div>
     </div>

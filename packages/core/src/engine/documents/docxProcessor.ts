@@ -421,7 +421,9 @@ export async function parseDocx(buffer: ArrayBuffer): Promise<DocxParsedDocument
   const headingMap = parseStyleHeadingMap(stylesXml);
   const orderedMap = parseNumberingOrderedMap(numberingXml);
 
-  let hasImages = Object.keys(zip.files).some((name) => /^word\/media\/.+/.test(name));
+  let hasImages = Object.keys(zip.files).some(
+    (name) => !zip.files[name].dir && /^word\/media\/.+/.test(name),
+  );
 
   const segments: DocxTextSegment[] = [];
   const bodyBlocks: DocxBodyBlock[] = [];
@@ -477,8 +479,8 @@ export async function parseDocx(buffer: ArrayBuffer): Promise<DocxParsedDocument
     const xmlDoc = parseXmlStrict(xmlStr, path);
     if (!hasImages) {
       if (
-        getAllElementsByLocalName(xmlDoc, 'drawing').length > 0 ||
-        getAllElementsByLocalName(xmlDoc, 'pict').length > 0
+        getAllElementsByLocalName(xmlDoc, 'blip').length > 0 ||
+        getAllElementsByLocalName(xmlDoc, 'imagedata').length > 0
       ) {
         hasImages = true;
       }

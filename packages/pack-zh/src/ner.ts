@@ -2,7 +2,7 @@ import { env, pipeline } from '@huggingface/transformers';
 import {
   SlidingWindowNerRunner,
   createOnnxProgressHandler,
-  type CoreCategory,
+  type CategoryId,
   type NerProgressCallback,
   type NerProvider,
   type RawDetection,
@@ -29,14 +29,59 @@ const CLUENER_IGNORED_LABELS = new Set([
   '[PAD]',
 ]);
 
+const ZH_EXTENDED_LABEL_MAP: Record<string, CategoryId> = {
+  EMAIL: 'email',
+  EMAIL_ADDRESS: 'email',
+  PHONE: 'cn_mobile',
+  PHONE_NUMBER: 'cn_mobile',
+  MOBILE: 'cn_mobile',
+  ID_CARD: 'cn_id_card',
+  CN_ID_CARD: 'cn_id_card',
+  GOVERNMENT_ID: 'cn_id_card',
+  CREDIT_CARD: 'bank_card',
+  CREDIT_DEBIT_CARD: 'bank_card',
+  BANK_CARD: 'bank_card',
+  CVV: 'card_security',
+  PASSPORT: 'passport',
+  URL: 'network',
+  IP: 'network',
+  IP_ADDRESS: 'network',
+  IPV4: 'network',
+  IPV6: 'network',
+  MAC: 'network',
+  MAC_ADDRESS: 'network',
+  API_KEY: 'secret',
+  PASSWORD: 'secret',
+  PIN: 'secret',
+  JWT: 'secret',
+  SECRET: 'secret',
+  SWIFT_BIC: 'swift_bic',
+  VIN: 'vin',
+  DATE_OF_BIRTH: 'dob',
+  DOB: 'dob',
+  DATE: 'date',
+  ZIP_CODE: 'cn_postcode',
+  POSTAL_CODE: 'cn_postcode',
+  POSTCODE: 'cn_postcode',
+  LICENSE_PLATE: 'cn_plate',
+  MEDICAL_RECORD_NUMBER: 'cn_medical_no',
+  MRN: 'cn_medical_no',
+  WECHAT: 'wechat',
+  QQ: 'qq',
+};
+
 /**
  * Maps CLUENER2020 labels (`name`, `company`, `organization`, `government`, `address`)
- * as well as standard BIO labels (`PER`, `PERSON`, `ORG`, `ADDRESS`, `LOC`) to CoreCategory.
+ * as well as standard PII BIO labels (`PER`, `ORG`, `EMAIL`, `PHONE`, `ID_CARD`, etc.)
+ * to matching `pack-zh` CategoryIds so NER complements rule-based detection.
  */
-export function mapChineseNerLabel(rawLabel: string): CoreCategory | null {
+export function mapChineseNerLabel(rawLabel: string): CategoryId | null {
   const clean = rawLabel.replace(/^[BIES]-/i, '').toUpperCase().trim();
   if (!clean || clean === 'O' || CLUENER_IGNORED_LABELS.has(clean)) {
     return null;
+  }
+  if (ZH_EXTENDED_LABEL_MAP[clean]) {
+    return ZH_EXTENDED_LABEL_MAP[clean];
   }
   if (
     clean === 'NAME' ||
@@ -99,12 +144,51 @@ export function isStandaloneCnAdminRegion(value: string): boolean {
   return false;
 }
 
+function countDigits(value: string): number {
+  return (value.match(/\d/g) ?? []).length;
+}
+
+function passesChineseStructuredSanity(category: CategoryId, trimmed: string): boolean {
+  switch (category) {
+    case 'email':
+      return trimmed.includes('@');
+    case 'card_security':
+      return /^\d{3,4}$/.test(trimmed) || /^(?:0[1-9]|1[0-2])\s*[/-]\s*\d{2,4}$/.test(trimmed);
+    case 'bank_card':
+      return countDigits(trimmed) >= 8;
+    case 'cn_mobile':
+      return countDigits(trimmed) >= 7;
+    case 'cn_id_card':
+      return countDigits(trimmed) >= 6;
+    case 'dob':
+    case 'date':
+    case 'cn_postcode':
+    case 'qq':
+      return countDigits(trimmed) >= 1;
+    case 'network':
+      return trimmed.includes('.') || trimmed.includes(':');
+    case 'swift_bic':
+      return /^[A-Z0-9]{8}(?:[A-Z0-9]{3})?$/i.test(trimmed);
+    case 'passport':
+    case 'vin':
+    case 'cn_plate':
+    case 'cn_medical_no':
+      return trimmed.length >= 4 && countDigits(trimmed) >= 1;
+    case 'wechat':
+      return trimmed.length >= 5;
+    case 'secret':
+      return trimmed.length >= 4;
+    default:
+      return true;
+  }
+}
+
 export function filterChineseNerDetections(detections: RawDetection[]): RawDetection[] {
   return detections.filter((det) => {
-    if (det.category === 'address' && isStandaloneCnAdminRegion(det.original)) {
-      return false;
+    if (det.category === 'address') {
+      return !isStandaloneCnAdminRegion(det.original);
     }
-    return true;
+    return passesChineseStructuredSanity(det.category, det.original.trim());
   });
 }
 
@@ -131,6 +215,7 @@ export class ChineseNerProvider implements NerProvider {
 
   private async loadInternal(modelSource: string, onProgress?: NerProgressCallback): Promise<void> {
     env.allowLocalModels = false;
+    env.allowRemoteModels = true;
     env.useBrowserCache = typeof caches !== 'undefined';
 
     let modelId = DEFAULT_ZH_MODEL_ID;
@@ -164,13 +249,13 @@ export class ChineseNerProvider implements NerProvider {
 
   async detect(
     text: string,
-    enabledSemantic: { person: boolean; organization: boolean; address: boolean },
+    enabledRules: Record<string, boolean>,
   ): Promise<RawDetection[]> {
     if (!this.classifier) return [];
     const activeClassifier = this.classifier;
     return this.runner.detectWithClassifier(
       text,
-      enabledSemantic,
+      enabledRules,
       async (slice) =>
         (await activeClassifier(slice, {
           ignore_labels: ['O'],

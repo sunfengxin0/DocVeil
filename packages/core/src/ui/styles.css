@@ -1,45 +1,46 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @source "./";
+@source "../engine/categoryColors.ts";
 
 :root {
   color-scheme: light;
 
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --background: #f6f5f2;
+  --foreground: #171614;
   --card: #ffffff;
-  --card-foreground: #0f172a;
+  --card-foreground: #171614;
   --popover: #ffffff;
-  --popover-foreground: #0f172a;
+  --popover-foreground: #171614;
 
-  --primary: #4f46e5;
+  --primary: #1f4b6e;
   --primary-foreground: #ffffff;
-  --primary-hover: #4338ca;
+  --primary-hover: #173b57;
 
-  --secondary: #f1f5f9;
-  --secondary-foreground: #0f172a;
-  --muted: #f1f5f9;
-  --muted-foreground: #475569;
+  --secondary: #efece6;
+  --secondary-foreground: #171614;
+  --muted: #efece6;
+  --muted-foreground: #5c5852;
 
-  --accent: #eef2ff;
-  --accent-foreground: #3730a3;
+  --accent: #eaf1f7;
+  --accent-foreground: #163a56;
 
-  --destructive: #dc2626;
+  --destructive: #b92b27;
   --destructive-foreground: #ffffff;
-  --destructive-subtle: #fef2f2;
-  --destructive-border: #fecaca;
+  --destructive-subtle: #fdf1f0;
+  --destructive-border: #f3c4c2;
 
-  --success: #15803d;
-  --success-subtle: #f0fdf4;
-  --success-border: #bbf7d0;
+  --success: #1b6b46;
+  --success-subtle: #edf7f1;
+  --success-border: #bce0cb;
 
-  --warning: #a16207;
-  --warning-subtle: #fefce8;
-  --warning-border: #fde68a;
+  --warning: #92570d;
+  --warning-subtle: #fdf6e9;
+  --warning-border: #f0d5a3;
 
-  --border: #e2e8f0;
-  --input: #cbd5e1;
-  --ring: #4f46e5;
+  --border: #e4e0d8;
+  --input: #cfc9be;
+  --ring: #1f4b6e;
   --radius: 0.5rem;
 }
 
